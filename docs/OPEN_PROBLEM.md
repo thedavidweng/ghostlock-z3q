@@ -569,3 +569,72 @@ to pin `memstart` first, e.g. by writing to a page whose content userspace
 can observe without pagemap (a file page we created and mapped read-only
 cannot be aliased without its PFN, so this needs the image's phys base
 confirmed from a boot-time source).
+
+
+## Handover (2026-11-06): state for whoever picks this up
+
+**Objective status.** The futex-write primitive is proven end to end on the
+device; the KASLR slide is not, so no target address can be computed and the
+device is not rooted. The device owner chose to stop before the remaining
+(often destructive) probes, so this is a checkpoint, not a failure of the
+primitive.
+
+**What is proven on device (z3q, G988USQSDHYG2, kernel 4.19.113-27095354).**
+
+| Step | Evidence |
+|---|---|
+| dangling `pi_blocked_on` exists | `GHOSTLOCK_NO_STAMP=1` control dies at step [11] (stale real lock, `rt_mutex_dequeue_pi(owner, NULL)` → 0x18) |
+| MCAST stamp lands on the waiter at `gsr+0x80` | `GSR_OFF=0x80` takes the mirror path (clean walk); `0xa0` spins on a planted .data "lock" |
+| the walk reaches [7] and erases the node | `GHOSTLOCK_POISON_P=1` (P=0xdead0000) faults in W2 ~1 s after the fire |
+| the write target/value are ours | `GHOSTLOCK_C/P` override, logged as `slide stamp: C=…` |
+| readback channel works | buffer payload makes the served UUID text change; `slide_bootid_changed_fd()` detects it with a pre-opened fd |
+| one process fires once, a new process fires again | each child has fresh threads/pi-state; the child parks (never exits) so the boot survives a clean attempt |
+
+**The one blocker: the per-boot KASLR slide.** `/proc/sys/kernel/random/
+boot_id` can only serve memory once `slide` is known, and every unprivileged
+channel that could give the image base has failed on this build: kallsyms,
+dmesg and tracefs writes are denied; pagemap PFN is zero; perf sample IPs are
+not usable kernel PCs; and the prefetch TLB oracle produces *stable false
+positives* (its `+0x2000` pre-filter is a `.text` page, which is D-cold for an
+EL0 data prefetch, so the true base is rejected). 40+ candidate slides were
+tested through the payload oracle — all negative.
+
+**Commands** (build host `android-lab`, NDK at `~/android-ndk-r29`, device
+`R3CN806TKHR` on its adb):
+
+```sh
+rsync -az --delete --exclude .git --exclude build ghostlock-z3q/ android-lab:~/ghostlock-z3q/
+ssh android-lab 'cd ~/ghostlock-z3q && NDK_ROOT=~/android-ndk-r29 make PROJECT=z3q-4.19.113 -j2 preload'
+ssh android-lab 'adb -s R3CN806TKHR push ~/ghostlock-z3q/build/z3q-4.19.113/bin/preload.so /data/local/tmp/preload.so'
+# always verify: adb shell sha256sum /data/local/tmp/preload.so  (stale pushes happen)
+```
+
+Knobs: `GHOSTLOCK_PAYLOAD=1` (wire W1 at `sysctl_bootid`), `GHOSTLOCK_SLIDE=<hex>`
+(force the slide), `GHOSTLOCK_TRY=a,b,c` (one candidate per attempt, same boot),
+`GHOSTLOCK_ORACLE_ONLY=1` (stop before the race), `GHOSTLOCK_DIAG=1` (raw
+prefetch dump), `GHOSTLOCK_OFF/POISON/POISON_P/POISON_TASK/C/P` (probes).
+
+**Next-step options, in order of value, with the risk stated.**
+
+1. *Independent slide source* (safe): any new unprivileged leak on this build
+   (another sysctl/sysfs that exposes a kernel pointer, a driver ioctl that
+   echoes one, a timing channel that localizes the image). The payload oracle
+   (`GHOSTLOCK_PAYLOAD=1` + `GHOSTLOCK_SLIDE=<candidate>`) then confirms a
+   candidate in one boot with no panic if the buffer is hit.
+2. *Physical-memory route* (risky: 16-byte writes into arbitrary physical
+   pages, can corrupt data): `C = PAGE_OFFSET + (phys - memstart)` at the fixed
+   linear-map base. First probe (`memstart=0x80000000`, `_text_phys=0xA0009000`)
+   died; the remaining combinations are `memstart ∈ {0x80000000, 0x40000000,
+   0x0}` × `_text_phys ∈ {0xA0001000, 0xA0009000}`, targeting
+   `selinux_enforcing` (link+0x2456200) with `P = PAGE_OFFSET+4GB` (low 32 bits
+   zero → permissive). Success would make `/proc/kallsyms` readable if that
+   denial is SELinux, which hands over the slide directly.
+3. *Reference calibration* (safe, needs the owner): read `_text` once on a
+   rooted/engineering unit of the same firmware to measure the oracle's error,
+   then re-aim the prefetch rule at the true signature.
+
+**Repo state**: `src/slide.c` carries all of the above; `tools/verify_stamp_
+geometry.py` re-derives the 0x80 stamp geometry from `out/vmlinux` and fails on
+drift; `tools/perf_slide.c`, `tools/perf_probe.c`, `tools/perf_ip_test.c` are
+the perf experiments (kept as negative results). Device left healthy with the
+matching build (`sha256sum` verified after the last push).
