@@ -556,6 +556,22 @@ static void slide_stamp_build(int k) {
     q[7] = 0xdead0000ULL;    /* alignment probe: the walk's trylock on
                               * waiter->lock faults here iff the stamp
                               * really lands on the lock field */
+  /* Direct C/P override: lets a fire target a LINEAR-MAP address (fixed
+   * PAGE_OFFSET, no virtual slide needed) for the phys-memory route. */
+  {
+    const char *ce = getenv("GHOSTLOCK_C");
+    const char *pe = getenv("GHOSTLOCK_P");
+    if (ce) {
+      uint64_t c = (uint64_t)strtoull(ce, NULL, 16);
+      q[2] = c;
+      q[5] = c;
+    }
+    if (pe) {
+      uint64_t pv = (uint64_t)strtoull(pe, NULL, 16);
+      q[0] = pv;
+      q[3] = pv;
+    }
+  }
   if (getenv("GHOSTLOCK_POISON_P"))
     q[0] = q[3] = 0xdead0000ULL;  /* erase probe: W1 stores P, then W2's
                                    * read of *(P+0x10) faults iff the erase

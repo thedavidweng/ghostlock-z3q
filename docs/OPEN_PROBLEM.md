@@ -549,3 +549,23 @@ as did slide 0 — so those are wrong too, and each costs a reboot.
 Also checked and closed this pass: `/proc/self/pagemap` returns PFN=0 for
 unprivileged users (no physical addresses), so the "linear-map alias of a
 user page as a slide-independent readback" route is not available.
+
+
+### 2026-11-06 (seventh pass): linear-map (slide-free) write probe
+
+Since the virtual slide resists every oracle, a slide-free target was tried:
+the linear map is at a fixed `PAGE_OFFSET`, so the boot_id buffer has an
+alias `PAGE_OFFSET + (phys - memstart)` with only two unknowns (memstart's
+1-2GB draw and whether `KERNEL_PHYS_LOAD` is the image base or `_text`).
+`GHOSTLOCK_C`/`GHOSTLOCK_P` now override the write target and value
+directly.  Probe: `C = 0xffffffc053275cec` (memstart = 0x80000000,
+_text_phys = 0xA0009000, offset 0x326acec), `P = 0xffffffc100000000`
+(PAGE_OFFSET + 4GB, mapped DRAM, low 32 bits zero).
+
+Result: the boot died, so that combination is wrong (and a wrong linear
+target writes into an arbitrary physical page, so this route is risky per
+attempt). It is still the only slide-free direction left; the next step is
+to pin `memstart` first, e.g. by writing to a page whose content userspace
+can observe without pagemap (a file page we created and mapped read-only
+cannot be aliased without its PFN, so this needs the image's phys base
+confirmed from a boot-time source).
