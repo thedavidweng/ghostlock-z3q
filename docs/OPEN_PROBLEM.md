@@ -500,3 +500,34 @@ leaves it unchanged (or panics).
 Operational: `adb push` can silently leave a corrupt/old `preload.so`
 (observed: "bad ELF magic"), so every run must start by comparing
 `sha256sum /data/local/tmp/preload.so` with the build.
+
+
+### 2026-11-06 (fifth pass): exhaustive slide sweep — the prefetch candidates are all wrong
+
+`scripts/`-style harness on the lab (`~/sweep.sh`, one candidate per boot,
+payload oracle, sha-checked push) tested every slide the prefetch scan
+proposes plus a coarse neighbourhood:
+
+    0x80000 0xc0000 0x100000 0x200000 0x400000 0x600000 0x800000 0xa00000
+    0x1400000 0x1600000 0x1c00000 0x2600000 0x8600000 0x8800000 0x8a00000
+    0x8c00000 0x9000000 0x13600000 0x15800000
+    -0x200000 -0x400000 -0x800000 -0x1000000 -0x2000000 -0x4000000
+
+All 25 boots: `result=no` — the boot_id text never changes. Since the
+payload write is proven to execute (poison-P faults in W2) and `C` is
+logged exactly as `&sysctl_bootid + slide`, this means **none of the
+prefetch hypotheses is the image base**.
+
+Why the anchors mislead here: the pre-filter anchor `+0x2000` is a `.text`
+page (`_text.._stext` are the vectors, `+0x2000` is normal text), and text
+pages are D-cold for an EL0 data prefetch — so the *true* base can fail the
+filter while false positives pass. Re-filtering on the three data anchors
+only (sys_call_table, jiffies, random_table, the last warmed by an actual
+boot_id read) yields a different six-candidate set; its untested members
+also all fail.
+
+**State**: primitive fully proven (dangle → stamp → walk → erase → W1/W2
+with a controllable target), readback via the boot_id buffer, but the KASLR
+slide is unknown and no unprivileged channel on this build has produced it
+(kallsyms/dmesg/tracefs writes denied, perf sample IPs are not usable
+kernel PCs, prefetch TLB timings do not localize the image).
