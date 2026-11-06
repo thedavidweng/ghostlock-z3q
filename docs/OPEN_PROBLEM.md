@@ -423,3 +423,28 @@ answer has ≥95% hit coverage with a large margin is the one to trust.
 the device stays up but wedged (load 20-45) and needs `adb reboot`. No data
 is lost and no partition is touched — every planted target is image .data or
 .bss — but each such run costs a reboot.
+
+
+### Correction (same day, after removing a stale-binary confound)
+
+The perf numbers above came from a build that had already been pushed
+*before* the hot-range model landed; once the device was re-pushed and the
+sample dump re-read, the picture changes:
+
+* With the getpid-loop workload the samples are **not** the syscall path:
+  on a fresh boot 2047 samples gave **0 hits for every slide hypothesis**,
+  and the two hottest PCs are ~25MB apart, i.e. one of them cannot be in
+  .text at any slide. The perf IPs are therefore not (reliably) the
+  interrupted kernel PC for this event type on this kernel.
+* Consequence: `slide_perf_find_slide()` returns "no answer" whenever the
+  hit count is low and the code falls back to the prefetch scan. Treat the
+  perf channel as **unproven**, not as a working slide oracle.
+* Pitfall that cost several device runs: `adb push` of a fresh
+  `preload.so` can silently leave the old file on the device when it races
+  a reboot. Always compare `sha256sum` on the device with the build before
+  interpreting a run.
+* The poison probes are ambiguous (a poisoned field and a missed stamp both
+  end in a fault), so the only unambiguous alignment signal is the `nice 5`
+  experiment: a hit gives a clean walk through the mirror, a miss gives a
+  step-[11] panic. With `GSR_WAITER_OFF=0x80` the device ran clean, which is
+  consistent with the alignment but does not yet prove the write.
