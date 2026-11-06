@@ -448,3 +448,34 @@ sample dump re-read, the picture changes:
   experiment: a hit gives a clean walk through the mirror, a miss gives a
   step-[11] panic. With `GSR_WAITER_OFF=0x80` the device ran clean, which is
   consistent with the alignment but does not yet prove the write.
+
+
+## 2026-11-06 (third pass): the erase is proven, the slide is not
+
+With the stamper frozen after the fire (it used to resume re-stamping while
+the task's `pi_blocked_on` still pointed at the waiter, which is what made
+every post-fire run panic) and the parent polling `/proc/sys/kernel/random/
+boot_id` instead of waiting for the child, the fire became a stable
+observation point. Then:
+
+* **The erase runs.** `GHOSTLOCK_PAYLOAD=1 GHOSTLOCK_POISON_P=1` (plant
+  `tree_entry.rb_parent_color` = 0xdead0000, target the boot_id buffer)
+  reboots ~1 s after the fire: W1 stored P, then W2's read of `*(P+0x10)`
+  faulted. So the stamp lands, the walk reaches step [7], and the node is
+  really erased — the primitive is live.
+* **The slide used was wrong.** The same payload with a valid P at the
+  prefetch oracle's answer (slide 0x200000) leaves the boot_id unchanged
+  and does not crash: the erase happened, but W1 landed in some other
+  .data word, i.e. `C = &sysctl_bootid + slide` was not the real buffer.
+* A raw 2MB-grid dump of the whole vmalloc region (`GHOSTLOCK_DIAG=1`)
+  shows 13 "hot trio" candidates, the lowest at slide 0x200000 — the same
+  answer the oracle gives. Since that answer provably does not land the
+  write, the *rule* (lowest candidate) is wrong, not the stamp.
+* Post-fire sysctl reads can block when the slide was wrong (W1 lands in
+  live sysctl data), so a multi-candidate sweep inside one boot is not
+  reliable; each candidate costs a boot.
+
+**Next**: pick the base by the image's 68MB contiguous mapping (a ~34-slot
+mapped run whose base has the anchor trio) instead of by "lowest trio", and
+verify with the payload oracle (`GHOSTLOCK_PAYLOAD=1`; a correct slide makes
+the boot_id text show the written pointer).
