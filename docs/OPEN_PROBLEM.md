@@ -479,3 +479,24 @@ observation point. Then:
 mapped run whose base has the anchor trio) instead of by "lowest trio", and
 verify with the payload oracle (`GHOSTLOCK_PAYLOAD=1`; a correct slide makes
 the boot_id text show the written pointer).
+
+
+### 2026-11-06 (fourth pass): the prefetch oracle is provably wrong
+
+`GHOSTLOCK_PAYLOAD=1` now logs the exact write target (`C=%016llx`, =
+`&sysctl_bootid + slide`). With the oracle's answer, the fire is clean but
+`C` is not the buffer and the boot_id never changes; with other candidates
+the fire panics. A four-anchor scan (vectors + `sys_call_table` + `jiffies`
++ `random_table`, the last two warmed by an actual boot_id read) still
+returns 6 candidates whose lowest is the same wrong slot (0x200000), so the
+prefetch rule is a stable *false* positive on this device, not noise.
+
+Conclusion: the prefetch TLB oracle cannot pick the image base here. Any
+further work needs an independent slide source; the payload oracle
+(`GHOSTLOCK_PAYLOAD=1` + `GHOSTLOCK_SLIDE=<hex>`) is the tester for it — a
+correct slide makes the boot_id text show the written pointer, a wrong one
+leaves it unchanged (or panics).
+
+Operational: `adb push` can silently leave a corrupt/old `preload.so`
+(observed: "bad ELF magic"), so every run must start by comparing
+`sha256sum /data/local/tmp/preload.so` with the build.
