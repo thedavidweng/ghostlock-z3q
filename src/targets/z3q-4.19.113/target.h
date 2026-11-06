@@ -182,7 +182,11 @@
  * VA directly: the earlier alias indirection was what made the first
  * device runs deref unmapped memory and panic at the slide child. */
 #define SLIDE_MIRROR_MODE 1
-#define SLIDE_MIRROR_LOCK_OFF 0x04070000ULL            /* [A] .bss tail gap, page-aligned */
+#define SLIDE_MIRROR_LOCK_OFF 0x03d80000ULL            /* [A] .bss gap
+ *   0x3b46ef0..0x402f638 has no symbols (nm), so this page is zeroed and
+ *   +-2MB of slide error still lands in zeroed .bss. The old 0x4070000 sat
+ *   0xCA00C below the .bss end: a -2MB slide error walked the mirror off
+ *   the mapping and the walk's first trylock faulted. */
 #define SLIDE_MIRROR_LOCK_IMAGE (KIMAGE_TEXT_BASE + SLIDE_MIRROR_LOCK_OFF)
 #define SLIDE_MIRROR_LOCK SLIDE_MIRROR_LOCK_IMAGE      /* [probe] slide=0: raw image VA */
 

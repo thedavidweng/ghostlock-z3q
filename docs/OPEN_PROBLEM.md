@@ -17,13 +17,13 @@ chain.**
 |---|---|
 | Trigger (futex requeue_pi UAF) | fires on device (races observed since run 1) |
 | Address-space truth | **solved**: VA39 build, table below |
-| Per-boot KASLR slide | **solved, per-boot random**: first-touch single-shot oracle (old best-of-4 oracle was a mapped-ness oracle — see Q1) |
+| Per-boot KASLR slide | **NOT reliable yet**: first-touch oracle returns 69-85 candidate trios, and two runs on one boot disagreed (0x200000 vs 0x400000). 2026-11-06: jiffies-anchor typo fixed, per-probe warming + 3-scan stability filter added — still unconfirmed |
 | Write primitive | decoded: two arbitrary-target constrained-value qword writes per rb erase pass |
 | Gadget targets | RELA-verified twice: `random_table` entry[8] ("boot_id") .data slot, `&loggers[0][0]` |
 | Overlay (stack stamp) | pselect route **impossible** on this build; setsockopt-MCAST route geometry **derived, full waiter coverage** |
 | Readback channel | **proven in principle**: landed W1 changes what boot_id serves; P must point at nonzero-byte-8 memory for an actual leak |
-| Erase trigger (Q1) | **CLOSED 2026-11-05 20:24, end-to-end on device** (see Q1) |
-| Remaining blocker | Q2: re-aim P for a real 16-byte leak; harden the first-touch oracle (threshold validation across boots) |
+| Erase trigger (Q1) | identity **solved**: `sched_setattr` PI walk; the earlier "end-to-end" claim is retracted (its boot_id change was a reboot artifact) — see Q1 |
+| Remaining blocker | a slide oracle that actually discriminates the image base; then Q2 (re-aim P for a real 16-byte leak) |
 
 ## The address-space truth (solved 2026-11-05)
 
@@ -77,12 +77,14 @@ Overlay lanes audited (target: controlled qwords covering
 | process_vm rw | iov arrays @waiter+0xb8 / waiter+0x38 | neither covers tree_entry |
 | writev | iovstack @SP0-0x150+off | too shallow |
 | sendmmsg | ___sys_sendmsg frame @SP0-0x380 | too deep |
-| **setsockopt IPPROTO_IP MCAST_JOIN_SOURCE_GROUP** | **group_source_req @SP0-0x230 (sp+0x20 in do_ip_setsockopt), 264B copy** | **waiter = gsr+0xa0: ALL fields inside the controlled copy** |
+| **setsockopt IPPROTO_IP MCAST_JOIN_SOURCE_GROUP** | **group_source_req @SP0-0x210 (sp+0x20 in do_ip_setsockopt), 264B copy** | **waiter = gsr+0x80: ALL fields inside the controlled copy** |
 
 The winning chain:
-`sys_setsockopt 0x50 + springboard 0x10 + sock_common_setsockopt 0x10 +
-springboard 0x10 + udp_setsockopt 0x10 + ip_setsockopt 0x30 +
-do_ip_setsockopt 0x190 = SP0-0x250; gsr copy at sp+0x20`.
+`sys_setsockopt 0x50 + sock_common_setsockopt 0x10 + udp_setsockopt 0x10 +
+ip_setsockopt 0x30 + do_ip_setsockopt 0x190 = SP0-0x230; gsr copy at
+sp+0x20` — the two `jopp_springboard_blr_x8` hops between these frames add
+**zero** (each pops its 0x10 frame before `br x8`; raw encodings a9bf7ff0 /
+a8c17ff0 / d61f0100), which is what the 2026-11-06 session verified.
 The gsr's `sockaddr_storage` padding is fully attacker-controlled; the
 family/port validation runs AFTER the copy, so its EINVAL return is
 irrelevant to the stamp. The equivalent IPPROTO_IPV6 DGRAM path lands the
@@ -93,28 +95,29 @@ Waiter field placement inside the 264-byte optval buffer
 (see `slide_stamp_prepare()` in `src/slide.c`):
 
 ```
-gsr+0xa0 = tree_entry.rb_parent_color  (P: W1 value)
-gsr+0xa8 = tree_entry.rb_right         (0: simple-path erase)
-gsr+0xb0 = tree_entry.rb_left          (C: W1 target)
-gsr+0xb8 = pi_tree_entry.rb_parent_color
-gsr+0xc0 = pi_tree_entry.rb_right
-gsr+0xc8 = pi_tree_entry.rb_left
-gsr+0xd0 = waiter->task
-gsr+0xd8 = waiter->lock
-gsr+0xe0 = waiter->prio
-gsr+0xe8 = waiter->deadline
+gsr+0x80 = tree_entry.rb_parent_color  (P: W1 value)
+gsr+0x88 = tree_entry.rb_right         (0: simple-path erase)
+gsr+0x90 = tree_entry.rb_left          (C: W1 target)
+gsr+0x98 = pi_tree_entry.rb_parent_color
+gsr+0xa0 = pi_tree_entry.rb_right
+gsr+0xa8 = pi_tree_entry.rb_left
+gsr+0xb0 = waiter->task
+gsr+0xb8 = waiter->lock
+gsr+0xc0 = waiter->prio
+gsr+0xc8 = waiter->deadline
 ```
 
-**Correction 2026-11-05 (disasm-verified against the shipped vmlinux):**
-the waiter offset inside the gsr is **0xa0**, not 0x40. Both copy sites
-are confirmed in `out/vmlinux`: the gsr copy is
+**Corrections (disasm-verified against the shipped vmlinux).** The
+2026-11-05 note claimed 0xa0 by counting the two springboards as 0x10
+frames; they are not frames (they pop before the tail branch), so the
+correct value is **0x80**. Both copy sites: the gsr copy is
 `add x0, sp, #0x20; mov w2, #0x108; bl __arch_copy_from_user` in
-do_ip_setsockopt (sp = SP0-0x250), and the inlined rt_waiter is
+do_ip_setsockopt (sp = SP0-0x230), and the inlined rt_waiter is
 `add x28, sp, #0xc0` in do_futex (sp = SP0-0x250) — so
-`waiter - gsr = (SP0-0x190) - (SP0-0x230) = 0xa0`. The earlier 0x40
-table planted every qword 0x60 above the waiter and stamped nothing:
-the erase consumer would have read the stale real fields and panicked
-(see the Q1 resolution below).
+`waiter - gsr = (SP0-0x190) - (SP0-0x210) = 0x80`.
+`tools/verify_stamp_geometry.py` re-derives all of this and fails on
+drift. The very first 0x40 table planted every qword 0x60 below the
+waiter and stamped nothing.
 
 ## The write primitive (decoded, upstream GhostLock)
 
@@ -138,13 +141,14 @@ free-object planting choreography (see PORTING.md §6.5).
 
 ## The remaining open problems
 
-**Q1 — CLOSED 2026-11-05 20:24 (run 36): end-to-end confirmed on device.**
-With the first-touch oracle reporting slide 0x200000 and GHOSTLOCK_K=0,
-the single virgin fire's W1 landed in the REAL
-`random_table["boot_id"].data` slot: a separate shell's
-`cat /proc/sys/kernel/random/boot_id` after the fire returned a UUID
-different from the pre-run stock, stable across reads (one-time
-regeneration — see the readback caveat below). Full chain proven:
+**Q1 — identity of the erase: solved. End-to-end W1: RETRACTED
+(2026-11-06).** The 2026-11-05 "run 36" evidence was a reboot artifact:
+the boot_id was read from a separate shell *after the device rebooted*,
+so a new boot's UUID looked like a landed write, and the same session's
+logs all end at `sched_setattr pre` (panic inside the walk). See
+"2026-11-06 device session" for the corrected stamp geometry (0x80, not
+0xa0) and the remaining slide-oracle blocker. The chain below is correct
+as the kernel path; only the "proven on device" claim is withdrawn:
 dangle (EDEADLK + timeout) → waiter-thread MCAST stamp (gsr+0xa0
 geometry) → sched_setattr PI walk → planted tree_entry erase →
 W1 `*C = P` into the boot_id slot. The slide is per-boot variable
@@ -318,3 +322,59 @@ via the configfs_buffer offsets in PORTING.md §6, then
 - The kernel source tree (kernel-z3q) does NOT match the shipped binary
   in `arch/arm64/include/asm/memory.h` or `kaslr.c`; the binary-derived
   constants in this document supersede any source reading.
+
+
+## 2026-11-06 device session (android-lab, z3q on adb)
+
+Three device facts, each reproduced:
+
+**1. The stamp offset was 0x20 high.** The 2026-11-05 "gsr @SP0-0x230"
+count added the two `jopp_springboard_blr_x8` hops as 0x10 each, but the
+stub is `stp x16,xzr,[sp,#-0x10]!` ... `ldp x16,xzr,[sp],#0x10` ...
+`br x8` (raw `a9bf7ff0` / `a8c17ff0` / `d61f0100`): it pops its frame
+before the tail branch, so the callee enters at the caller's sp. Chain is
+`0x50 + 0x10 + 0x10 + 0x30 + 0x190 = 0x230`, `gsr = SP0-0x210`,
+`waiter - gsr = 0x80`. `tools/verify_stamp_geometry.py` re-derives this
+from the vmlinux and fails if `src/slide.c` drifts. With the old 0xa0 the
+walk takes `waiter->lock` from the planted P, `rt_mutex_owner(lock)` is
+non-NULL, step [11] runs `rt_mutex_dequeue_pi(owner, NULL)` and derefs
+0x18 — every 2026-11-05 log ends exactly at `sched_setattr pre`. With
+0x80 the walk returns 0 on device (`sched_setattr ret=0`), i.e. it took
+the mirror path, which is what the aligned layout predicts.
+
+**2. The jiffies anchor was a typo.** `06dee72` probes `0x2c07000`; the
+symbol is `jiffies = 0xffffff8008287180`, i.e. link+**0x2b87180** (page
+0x2b87000). 0x2c07000 lands in keyring `.data`. Fixed.
+
+**3. The oracle does not discriminate.** A full first-touch scan on one
+boot reports **69-85 candidate trios**: a large block in the vmemmap
+(0xffffffbf…) plus 3-4 in the vmalloc region (e.g. 0xffffff8008480000,
+…8680000, …8880000, …9c80000). The "lowest candidate" rule therefore
+picks whichever of those happens to win, and two runs on the same boot
+returned 0x200000 and 0x400000. Mitigations now in the tree:
+`getpid()` immediately before each sys_call_table-anchor probe (warm only
+the true hypothesis's page) and a 3-consecutive-scan agreement filter.
+Still unconfirmed.
+
+**4. Mirror placement was fragile.** `SLIDE_MIRROR_LOCK_OFF = 0x4070000`
+sits 0xCA00C below the end of the `.bss` segment, so a −2MB slide error
+moves the mirror off the mapping and the walk's first `trylock` faults.
+Moved to `0x3d80000`, the centre of the symbol-free gap
+`0x3b46ef0..0x402f638` (≈5.1MB, from `nm`): ±2MB of slide error still
+lands in zeroed `.bss`.
+
+**Why the 2026-11-05 "Q1 closed" evidence does not hold.** Every run in
+that session ends at `sched_setattr pre` and the device reboots; the
+`boot_id` that was "different from the pre-run stock, stable across
+reads" was read with a separate shell *after* the reboot, so it was the
+new boot's UUID, not a landed W1. The same trap applies to any
+boot_id-based confirmation: it must be read in the *same boot* (compare
+uptime / a pre-recorded UUID from a process that has not rebooted).
+
+**Next.** A reliable slide oracle is now the single blocker. Two
+directions: (a) more verified anchors — pick ~8 image pages that are
+certainly hot (nm-verified offsets, each warmed by a syscall/tick) so a
+false candidate needs 8 coincidences; (b) an independent slide source
+for calibration on one boot (e.g. one-time root/adb access, or a
+memory-read primitive) to measure the oracle's real error rate before
+spending more fires.
