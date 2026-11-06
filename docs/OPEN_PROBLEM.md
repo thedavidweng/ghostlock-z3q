@@ -378,3 +378,48 @@ false candidate needs 8 coincidences; (b) an independent slide source
 for calibration on one boot (e.g. one-time root/adb access, or a
 memory-read primitive) to measure the oracle's real error rate before
 spending more fires.
+
+
+## 2026-11-06 (later): perf channel, alignment proof, and what is still open
+
+**New: kernel PCs are readable unprivileged.** `/proc/sys/kernel/perf_event_paranoid`
+is **-1** on this build, so `perf_event_open(PERF_COUNT_SW_CPU_CLOCK,
+sample_type=PERF_SAMPLE_IP, exclude_user=1, pid=0)` returns real kernel PCs
+(tools/perf_slide.c). Two behaviours were observed on device:
+
+* on some boots a getpid loop yields 2047 samples of which 1978 (96.6%) fall
+  inside the known syscall-path functions (`el0_svc`, `el0_svc_common`,
+  `__arm64_sys_getpid`) for exactly one 2MB hypothesis — a clean, unique
+  answer;
+* on other boots the same build yields 0 hits for *every* hypothesis, so the
+  sample set is not always dominated by our own syscalls; the caller must
+  treat a low hit count as "no answer" (the code does).
+
+`src/slide.c` now tries perf first and falls back to the prefetch scan
+(`GHOSTLOCK_SLIDE=<hex>` forces a slide, `GHOSTLOCK_ORACLE_ONLY=1` stops
+before the race).
+
+**The dangling waiter is real.** Control run `GHOSTLOCK_NO_STAMP=1` (no
+overlay at all, same syscall-rate timing): `sched_setattr` then dies at step
+[11] (stale real lock, `rt_mutex_dequeue_pi(owner, NULL)` → deref 0x18).
+With the overlay the walk returns cleanly, i.e. it took the mirror path.
+
+**The stamp lands on the waiter at `gsr+0x80`.** Poison probes:
+`GHOSTLOCK_POISON=1` (plant `waiter->lock = 0xdead0000`) → immediate fault;
+`GHOSTLOCK_POISON_TASK=1` (plant `waiter->task = 0xdead0000`) → fault at
+step [9]. Both confirm the planted fields are what the walk reads.
+(`GHOSTLOCK_OFF=<hex>` overrides the offset at runtime: 0xa0 produces the
+trylock spin on a planted .data "lock", i.e. it is 0x20 off.)
+
+**What is still open.** With the overlay in place the walk takes the mirror
+path and returns, but the boot_id slot is unchanged. Two candidates remain:
+(a) the slide used for that fire was wrong, so W1 wrote into other .data (or
+the mirror page was not the zeroed gap), or (b) the erase's RB_EMPTY test
+saw a cleared node. The perf channel makes (a) testable: a fire whose perf
+answer has ≥95% hit coverage with a large margin is the one to trust.
+
+**Operational note.** A wrong hypothesis can leave the walk spinning in
+`rt_mutex_adjust_prio_chain`'s `goto retry` (trylock on a bogus "lock"):
+the device stays up but wedged (load 20-45) and needs `adb reboot`. No data
+is lost and no partition is touched — every planted target is image .data or
+.bss — but each such run costs a reboot.
