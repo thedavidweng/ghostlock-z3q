@@ -531,3 +531,21 @@ with a controllable target), readback via the boot_id buffer, but the KASLR
 slide is unknown and no unprivileged channel on this build has produced it
 (kallsyms/dmesg/tracefs writes denied, perf sample IPs are not usable
 kernel PCs, prefetch TLB timings do not localize the image).
+
+
+### 2026-11-06 (sixth pass): in-boot sweep works, but panics end it
+
+The readback poll now uses a single pre-opened fd (`slide_bootid_changed_fd`),
+so a wrong write that corrupts sysctl data no longer blocks the *next*
+attempt, and the parent reports `READBACK CHANGED at slide=...` the moment
+the served UUID changes. With that, `GHOSTLOCK_TRY` really iterates
+candidates inside one boot (device log: `attempt 1 no write, next` →
+`attempt 2 slide=0000000000040000` → boot dies).
+
+The limiter is now panics, not the readback: a candidate whose `C` lands in
+live .data kills the boot. Sub-2MB candidates (0x40000 ... 0x1e0000) panic,
+as did slide 0 — so those are wrong too, and each costs a reboot.
+
+Also checked and closed this pass: `/proc/self/pagemap` returns PFN=0 for
+unprivileged users (no physical addresses), so the "linear-map alias of a
+user page as a slide-independent readback" route is not available.
