@@ -638,3 +638,85 @@ geometry.py` re-derives the 0x80 stamp geometry from `out/vmlinux` and fails on
 drift; `tools/perf_slide.c`, `tools/perf_probe.c`, `tools/perf_ip_test.c` are
 the perf experiments (kept as negative results). Device left healthy with the
 matching build (`sha256sum` verified after the last push).
+
+## 2026-11-07: the slide oracle is solved; the write lands
+
+Two device facts, each reproduced several times.
+
+### 1. Per-boot slide, exact, unprivileged (`tools/perf_leak.c`)
+
+`perf_event_open(PERF_TYPE_TRACEPOINT, config=21)` (raw `sys_enter`) with
+`PERF_SAMPLE_IP|PERF_SAMPLE_RAW` reports, as the sample IP, `regs->pc` that
+`perf_fetch_caller_regs()` set to `CALLER_ADDR0` — the return address inside
+`syscall_trace_enter`, i.e. **link 0xffffff800808c148 + slide**. id 22 is the
+same call site of `syscall_trace_exit` (`+0x264`). Both ids agree to the byte on
+every boot.
+
+The shipped `kaslr_early_init` (0xffffff800a607b20) explains the value:
+`offset = BIT(36) | (seed & 0x1FFFE00000)` is not used when the FDT carries no
+seed; what applies is `x23 = __PHYS_OFFSET & (MIN_KIMG_ALIGN-1)` with
+`MIN_KIMG_ALIGN = SZ_2M` (head.S:132). So the displacement is a **sub-2MB
+physical misalignment**, not a 2MB-aligned virtual KASLR offset. Observed on
+device: `0x80000 0xe8000 0x108000 0x110000 0x118000 0x120000 0x148000 0x158000
+0x160000 0x1d8000 0x1f0000 0x28000` — all multiples of 0x1000, none of 0x200000.
+
+Consequence: every slide ever swept in this document (`0x80000 … 0x1580000` on
+a 2MB grid, and every "oracle candidate" in the 2MB-aligned vmalloc scan) was
+structurally incapable of being right. The perf delta is exact and cheap.
+
+`/sys/fs/pstore/console-ramoops-0` is readable by `shell` and holds the last
+boot's full kernel log, **including `Kernel Offset: 0x… from
+0xffffff8008000000`** and the oops. Every perf-derived slide above was
+cross-checked against that line; all matched.
+
+### 2. The erase executes and honours C — proof
+
+`GHOSTLOCK_PAYLOAD=1 GHOSTLOCK_C=<read-only VA> GHOSTLOCK_SLIDE=<perf>` makes
+the fire die at the first W1 store:
+
+```
+Unable to handle kernel write to read-only memory at virtual address ffffff80080a8000
+pc : rb_erase_cached+0x80            lr : rt_mutex_adjust_prio_chain+0x330
+Call trace: rb_erase_cached → rt_mutex_adjust_pi → __sched_setscheduler
+            → __arm64_sys_sched_setattr
+```
+
+`rb_erase_cached+0x80` is `str x10,[x8]` = `*C = P`; `x8` is exactly the C
+passed in, `x10` is exactly P. This is the upstream GhostLock simple-path write
+firing on device at a caller-chosen address. `GHOSTLOCK_POISON=1` likewise dies
+in `_raw_spin_trylock(lock=0xdead0000)` from `rt_mutex_adjust_prio_chain`, which
+proves the stamped `waiter->lock` is what the walk reads.
+
+### 3. Why the boot_id readback still reads the stock UUID
+
+`proc_do_uuid()` does `if (!uuid[8]) generate_random_uuid(uuid)` and then
+`%pU`-formats the 16-byte `sysctl_bootid` buffer. W1 writes exactly 8 bytes at
+`&sysctl_bootid`; byte 8 is untouched, so nothing regenerates *if* the stock
+byte 8 was nonzero — it is, and the readback still shows the stock text.
+
+The remaining defect is in the payload geometry, not the primitive: with
+`P = mirror`, the second store `*(u64 *)(P+8) = C` (the `__rb_change_child`
+branch at `rb_erase_cached+0x80`'s sibling) lands in the **mirror page**, and
+`mirror+8` is the fake lock's own `waiters.rb_root.rb_node`, so the
+`rt_mutex_enqueue()` that follows step [7] walks a bogus tree and panics
+(`schedule+0x74`, `remove_waiter`, `_raw_spin_trylock(lock=5)` all observed).
+Fix direction: give the payload a P on a page that is *not* the mirror lock
+(e.g. mirror ± 0x200000 inside the same symbol-free `.bss` gap) so W2 is inert,
+then re-run the readback.
+
+### Commands that produced all of the above
+
+```sh
+# exact slide for this boot (no root, read-only)
+adb shell /data/local/tmp/perf_leak 200 | grep '^IP id=2[12]'
+#   slide = ip - 0xffffff800808c148  (id 21), ip - 0xffffff800808c264 (id 22)
+# cross-check against the kernel's own line for the *previous* boot:
+adb shell cat /sys/fs/pstore/console-ramoops-0 | grep 'Kernel Offset'
+# fire
+adb shell 'cd /data/local/tmp && GHOSTLOCK_PAYLOAD=1 GHOSTLOCK_SLIDE=<slide> \
+           LD_PRELOAD=/data/local/tmp/preload.so id'
+```
+
+Build note: `make preload` is timestamp-driven and will silently skip after a
+`touch`-less rsync; force it (`touch src/slide.c`) and compare `sha256sum` on
+device with the build before interpreting any run.
