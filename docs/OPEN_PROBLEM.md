@@ -841,3 +841,29 @@ A quick way to get the stack top in the oops: the registering thread's
 because `task_struct` is already corrupted by the time of the dump — use
 `x19` + a separate read of `/proc/<pid>/task/<tid>/stat` is not enough;
 prefer a probe that faults *before* touching the task.
+
+### Addendum 2: same waiter slot, stamp present in poison runs only
+
+Register comparison, same slide family:
+
+| run | `x25` (walked `rt_waiter`) | stack top | `waiter->lock` |
+| --- | --- | --- | --- |
+| `GHOSTLOCK_POISON=1` | `ffffff8017b43ce0` | `...43*000` | `0xdead0000` (planted) |
+| payload, `C=_text+slide` | `ffffff80158f3ce0` | `...f4000` | `0x5` (kernel residue) |
+
+Both waiters sit exactly `0x320` below their stack top (low bits `ce0`
+under a `0x4000`-aligned top), so the frame is deterministic and the
+overlay's effective `gsr` is at `SP0-0x420`, not the `SP0-0x230` the
+header comment claims. The walked slot is the same in both cases, yet the
+planted value is only visible in the poison run; in the payload run the
+slot still holds kernel residue (`lock == 5`, which is the consumer's
+`sched_nice` value, not an `rt_mutex_waiter` field).
+
+That is the whole remaining defect: **the stamp's landing is
+run-dependent**, not geometry-dependent. Until that is explained, no
+payload — `boot_id` buffer, `random_table[8].data`, or read-only C — can
+work, because the walk reads the real (or stale) lock instead of the
+mirror. Next measurement: instrument `slide_stamp_once()` to prove the
+`setsockopt` copies on every call in a failing run (e.g. poison `lock`
+*and* keep a second planted sentinel elsewhere in the same 264 bytes, then
+see which of the two the walk observes).
