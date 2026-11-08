@@ -803,3 +803,41 @@ Concrete next probes:
   adb shell pipe stays open forever.
 - `tools/fire_loop.sh` (lab host): retry harness with slide re-derivation
   per boot.
+
+### Addendum (same session): the walked `rt_waiter` is sometimes not the
+### stamped one, and its depth looks wrong by ~0xf0
+
+Read-only-C fire (`GHOSTLOCK_PAYLOAD=1 GHOSTLOCK_C=_text+slide`, i.e.
+`0xffffff8008188000` at slide `0x108000`), full oops:
+
+```
+Unable to handle kernel NULL pointer dereference at virtual address 0x5
+pc : _raw_spin_trylock+0x1c   lr : rt_mutex_adjust_prio_chain+0x2d4
+sp : ffffff80158fb9a0         x19: ffffffc13dbfdb80   (task)
+x21: 0x0000000000000005       x25: ffffff80158f3ce0   (the rt_waiter)
+```
+
+- `+0x2d0` is `bl _raw_spin_trylock` with `x0 = x21 = next_lock =
+  waiter->lock`; the three-instruction sequence `ldr x8,[x25,#0x38];
+  cmp x21,x8` is the step-[3] chain check, so `x25` really is the walked
+  `rt_mutex_waiter` and its `lock` field is **5**, not the planted mirror.
+- No write to the read-only C happened, so step [7] was never reached in
+  this run — consistent with every payload run.
+- `x25 = 0xffffff80158f3ce0` lies 0x320 below the plausible 16 KiB stack
+  top of `0xffffff80158f4000`, while the setsockopt overlay only covers
+  `[SP0-0x230, SP0-0x128)`. If that is the waiter's real depth, the
+  overlay cannot reach it at all. The `GHOSTLOCK_POISON` runs (waiter
+  `lock == 0xdead0000`) are the counter-example, so the walked waiter's
+  depth is not stable across runs.
+- Therefore the next thing to measure is not the payload but
+  **`task->pi_blocked_on`'s target and its offset from the waiter task's
+  stack top**, in both a POISON run and a plain payload run. If they
+  differ, the requeue leaves different waiters dangling depending on
+  which side wins the race, and the overlay offset must be chosen per
+  case (or the choreography must pin the winner).
+
+A quick way to get the stack top in the oops: the registering thread's
+`task->stack` is printed as `stack limit` and is garbage in these crashes
+because `task_struct` is already corrupted by the time of the dump — use
+`x19` + a separate read of `/proc/<pid>/task/<tid>/stat` is not enough;
+prefer a probe that faults *before* touching the task.
