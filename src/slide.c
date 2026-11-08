@@ -753,8 +753,10 @@ void *slide_consumer_thread(void *arg __attribute__((unused))) {
         break;
       }
       atomic_store(&slide_fire_k, k);
-      pr_info("slide futex words: wait=%u target=%u chain=%u waiter_tid=%d\n",
-              slide_f_wait, slide_f_pi_target, slide_f_pi_chain, tid);
+      pr_info("slide futex words: wait=%u target=%u chain=%u waiter_tid=%d "
+              "consumer_tid=%d\n",
+              slide_f_wait, slide_f_pi_target, slide_f_pi_chain, tid,
+              (int)syscall(SYS_gettid));
       /* let the stamper re-plant with this fire's hypothesis, then
        * freeze the copy so the walk reads one consistent field set */
       usleep(10000);

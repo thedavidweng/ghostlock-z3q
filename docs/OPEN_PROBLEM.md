@@ -973,3 +973,27 @@ The `lock == 5` value is the consumer's `sched_nice` (5), which lives in the
 far that the walked `pi_blocked_on` in those runs points at a frame that
 is not the stamped futex frame, despite the low bits of `x25` matching
 (`…ce0`) in every captured oops.
+
+### Addendum 5: slide cross-check, and the erase is skipped in every
+### classified fire
+
+Independent cross-check of the address math on the boot that crashed during
+`classify_r.sh` r4: the perf oracle gave `slide=58000`, and the oops in
+`/sys/fs/pstore/console-ramoops-0` for that same boot carries
+`Kernel Offset: 0x58000 from 0xffffff8008000000`. So `link + perf_delta`
+is the runtime VA for data as well as text, and `C = sysctl_bootid + slide`
+(and `pid_max + slide`) are the intended addresses.
+
+`classify_r.sh` (four boots, q[1] = `0xdead0000`, q[7] = mirror) produced
+none of the erase signatures: one boot died at `0x5` (step [5],
+`waiter->lock == 5`) and three at `0x48` (`schedule+0x74`, `current == NULL`).
+Had the overlay been read, `rb_erase_cached+0x1c` would have taken the
+two-children branch and faulted at `0xdead0010`.
+
+Net result of the session: the overlay is demonstrably read at step [5]
+when q[7] is a wild value (`POISON` 5/5, `GHOSTLOCK_LOCK=init_task` 4/4
+spin), yet every fire that gets past [5] behaves as if
+`RB_EMPTY_NODE(&waiter->tree_entry)` were true, so `rb_erase_cached` never
+runs and no store lands at any C. The two facts cannot both follow from one
+`copy_from_user` into one frame; resolving which of them is misattributed
+is the gating problem for the whole chain.
