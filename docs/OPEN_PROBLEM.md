@@ -720,3 +720,86 @@ adb shell 'cd /data/local/tmp && GHOSTLOCK_PAYLOAD=1 GHOSTLOCK_SLIDE=<slide> \
 Build note: `make preload` is timestamp-driven and will silently skip after a
 `touch`-less rsync; force it (`touch src/slide.c`) and compare `sha256sum` on
 device with the build before interpreting any run.
+
+## 2026-11-07 (second session): the gap->fire window, and the erase is
+## reached but the payload never writes
+
+All numbers below are from the device (android-lab, z3q on adb), build
+`z3q-4.19.113`, one fire per boot unless stated.
+
+### Measured
+
+- `GHOSTLOCK_POISON=1` (q[7] = 0xdead0000, i.e. `waiter->lock`) faults
+  **4/4** at `0x00000000dead0000`, `x0 = 0xdead0000`, `sp = ffffff8018e3bca0`.
+  The stamp is landing and the walk reads it at step [5].
+- `GHOSTLOCK_POISON_P=1` (q[0] = q[3] = 0xdead0000, q[1] = 0, q[2] = C)
+  instead faults at `rb_erase_cached+0x20` on a node whose `rb_right` is a
+  stack-canary-looking value, i.e. that run's walked node was NOT the
+  stamped one.
+- `GHOSTLOCK_P=0` with `C = random_table[8].data` **proves the erase runs**:
+  `pc = rt_mutex_adjust_prio_chain+0x35c`, `lr = +0x330`,
+  `x1 = ffffff800be98010` (exactly `mirror+0x10`, the waiters root) and
+  `x0 = ffffff8018a0bce0` (the stack `rt_waiter`). With `P = 0`,
+  `__rb_change_child` takes the `parent == 0` branch and writes
+  `root->rb_node = C`, which is what the following `rt_mutex_enqueue`
+  then walks into garbage — so `P = 0` is an invalid payload, not a bug in
+  the erase.
+- `GHOSTLOCK_POISON_TASK=1` (q[6] = 0xdead0000) kills the boot from inside
+  `sched_setattr`, i.e. the walk reaches step [9] — but [9] is reachable
+  with the erase skipped, so it does not discriminate.
+- With the real payload (`P = mirror - 0x200000`, `C = &sysctl_bootid` or
+  `C = random_table[8].data`) across **8 boots x 2 fires** and a further
+  ~8 single fires: `post-fire boot_id` equals the boot's own UUID every
+  time, no `CHILD CONFIRMED`, no `READBACK CHANGED`.
+
+### The contradiction to resolve next
+
+For a run to write, step [7] must evaluate
+`RB_EMPTY_NODE(&waiter->tree_entry)` false — it compares
+`waiter->tree_entry.__rb_parent_color` with `&waiter->tree_entry`. The
+stamp puts q[0] (`payload_p`) there, which cannot equal the stack address,
+so the erase must run — and the `P = 0` run shows it does run when the
+stamped waiter is the walked one. Yet every payload run behaves as if the
+erase was skipped while the same geometry with q[7] poisoned reliably
+faults at [5]. Either the walked waiter differs between the two
+configurations (stamp landing is not the variable — q[7] is the only
+difference), or `payload_p` / `C` is not what the walk sees.
+
+Concrete next probes:
+1. Set q[7] = `mirror` AND q[0] = 0xdead0000 (i.e. keep the real lock
+   value but make the erase fault at the `__rb_change_child` read of
+   `*(P+0x10)`), and read `x0`/`x1` from the oops. If it faults at
+   `0xdead0010`, the erase ran with the payload geometry and the defect is
+   in `C`. If it faults at `rb_erase_cached+0x20` instead, the walked node
+   is not the stamped one in that configuration.
+2. Verify at runtime that `sysctl_bootid` really is at
+   `link + slide`: write `P` into `random_table[8].data` with
+   `P = &('boot_id' string)` and read the UUID. If the text does not
+   change, the .data slot (and therefore every `C` riding `slide`) is
+   mis-located.
+3. Add a third observable that does not depend on sysctl at all — e.g.
+   `C` = a `file_operations` pointer of a proc entry opened before the
+   fire — so the write can be confirmed without `proc_do_uuid` semantics.
+
+### Fixed this session
+
+- The freeze->fire gap was 2 ms (`atomic_store(hold); usleep(2000)`). The
+  stamped region is live kernel stack: an EL0 IRQ entry from the waiter
+  task (`sp_el0` current, pt_regs at the stack top, handler frames below)
+  overwrites it. The consumer now waits on `slide_stamp_halted` (set by
+  the stamper right after its last `setsockopt` returns) and fires
+  immediately, so the gap is microseconds.
+- `aarch64` oops register dumps read `current` from `sp_el0`; the
+  `schedule+0x74` `x19 == 0` crashes after a fire are secondary
+  corruption from step [9]'s `wake_up_process(waiter->task)`, not the
+  gadget.
+
+### Tooling
+
+- `tools/fire_once.sh` (lab host): reboot, derive the slide from
+  `perf_leak` id=21, fire, compare `boot_id`, stop on change. The parked
+  child never exits by design, so every adb call must be wrapped in
+  `timeout` and the fire's stdio redirected to `/dev/null`; otherwise the
+  adb shell pipe stays open forever.
+- `tools/fire_loop.sh` (lab host): retry harness with slide re-derivation
+  per boot.
