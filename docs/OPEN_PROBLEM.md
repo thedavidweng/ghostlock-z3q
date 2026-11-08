@@ -930,3 +930,27 @@ allow (`GHOSTLOCK_LOCK` and `GHOSTLOCK_PAYLOAD` are independent).
 - the `requeue` flag (w28) is cleared only when `waiter->prio == task->prio`
   (130 vs 125 here) and `detect_deadlock` is on, so the requeue branch with
   the dequeue is taken.
+
+### Addendum 3: independent sysctl write oracle also shows no write
+
+`pid_max` (`ffffff800ac3d668`, shell-readable, unlike `panic_on_oops`)
+was used as a second, boot_id-independent oracle: `GHOSTLOCK_C = pid_max+slide`
+with the normal payload. The in-process readback right after the fire logs
+`slide post-fire pid_max=32768` — **unchanged** (baseline 32768). So the
+negative result is not a `proc_do_uuid` artifact: no store lands at any
+chosen C (boot_id buffer, its ctl_table .data slot, `pid_max`, runtime
+`_text`, or the unmapped `0xdead0000`).
+
+Given that, the contradiction to resolve is now precisely:
+`RB_EMPTY_NODE(&waiter->tree_entry)` must be true at step [7] in these
+runs, i.e. `[waiter] == waiter` at walk time, even though the same
+overlay's q[7] is demonstrably read (`GHOSTLOCK_LOCK` spin, `POISON` fault).
+A contiguous `copy_from_user` cannot produce that; either the walked
+`pi_blocked_on` differs from the stamped frame despite identical low bits
+(`…ce0`), or something rewrites `[waiter]` with `RB_CLEAR_NODE` between the
+last `setsockopt` and the walk.
+
+The signal-based upstream choreography was tried and reverted: on this
+build the waiter either returned `ETIMEDOUT` anyway or never returned, and
+the fire result was unchanged. The timeout choreography (`errno=110`) is
+the one that consistently produces the log sequence above.
