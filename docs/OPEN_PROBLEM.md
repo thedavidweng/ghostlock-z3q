@@ -1029,3 +1029,32 @@ pre-stamps already carry k, so nothing needs to settle). Fire at
 first oops afterwards is at `0x5` in a different tid. So neither the
 12 ms nor the ~0.2 ms gap produces the store; the clean `ret=0` with no
 store is what almost every fire looks like now.
+
+### Addendum 8 (decisive): the walk reaches step [9] on the mirror, yet
+### step [7] erases nothing
+
+Unique discriminator: fire with `GHOSTLOCK_POISON_TASK=1` (q[6] =
+`0xdead0000`) **and** `GHOSTLOCK_C=dead0000`. Two outcomes are then
+mutually exclusive and both are visible in the first oops:
+
+* erase ran  → the W1 store to `0xdead0000` faults inside `rb_erase_cached`;
+* erase skipped → the walk proceeds to step [9] and
+  `wake_up_process(0xdead0000)` faults at `0xdead0000 + offsetof(pi_lock)`.
+
+Result: `Unable to handle kernel paging request at virtual address
+00000000DEAD08C8`, i.e. **step [9] on the unowned lock (the mirror — which
+means the q[7] plant was read) and no store at C**. `0x8c8` is
+`task_struct::pi_lock`, consistent with `pi_blocked_on` at `0x8f8`.
+
+So in one and the same walk the overlay's q[7] is demonstrably the lock
+used, while `RB_EMPTY_NODE(&waiter->tree_entry)` still evaluates true, so
+`rb_erase_cached` is skipped. Since `x25` is not reloaded between steps [5]
+and [7] on the success path (only the `retry` path reloads it from
+`[x19,#0x8f8]`), and since a single `copy_from_user` cannot write q[7] but
+not q[0], the only remaining explanation is that `[waiter]` is rewritten
+with `RB_CLEAR_NODE` (`node->__rb_parent_color = node`) between the last
+`setsockopt` and the walk. The only in-tree writer is
+`rt_mutex_dequeue()`; no call site for it in the requeue/cleanup paths is
+known to run after the waiter has returned from `futex_wait_requeue_pi`.
+That call site is the thing to find next (kprobe on `rt_mutex_dequeue`,
+`remove_waiter`, `rt_mutex_cleanup_proxy_lock` in a rooted 4.19 testbed).
