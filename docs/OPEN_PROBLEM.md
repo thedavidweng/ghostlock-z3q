@@ -867,3 +867,66 @@ mirror. Next measurement: instrument `slide_stamp_once()` to prove the
 `setsockopt` copies on every call in a failing run (e.g. poison `lock`
 *and* keep a second planted sentinel elsewhere in the same 264 bytes, then
 see which of the two the walk observes).
+
+## 2026-11-07 (third pass): upstream choreography port and the presence paradox
+
+### Upstream reference (now on disk)
+
+`~/Development/s20u-ghostlock/CVE-2026-43499-root-KernelSU/src/slide.c` is the
+reference this port derives from. Two structural differences were found and
+the second is now implemented:
+
+1. Upstream stamps with `pselect` fd_sets; z3q uses the
+   setsockopt-MCAST copy (pselect cannot reach the waiter here).
+2. Upstream wakes the waiter with **SIGALRM** (`pthread_kill` 50 ms after
+   the requeue) and then releases the chain with `FUTEX_UNLOCK_PI`; this
+   port instead relied on the waiter's own 50 ms futex timeout and kept
+   the chain locked. The signal return path
+   (`handle_early_requeue_pi_wakeup` → `signal_pending` → `-ERESTARTNOINTR`)
+   is the path the upstream relies on, so the signal choreography was
+   ported (`scripts`: `usleep(50000); pthread_kill(waiter, SIGALRM)`, long
+   futex timeout, unlock chain, `signal(SIGALRM, SIG_DFL)` before the
+   overlay). On device the waiter still reports `errno=110` (ETIMEDOUT, not
+   EINTR), and the fire result is unchanged: `boot_id` stays stock.
+
+### Self-fire experiment (`GHOSTLOCK_SELF_FIRE=1`)
+
+The waiter thread triggers `sched_setattr` on itself immediately after its
+last `setsockopt`, removing every cross-thread window. Result: oops at
+`_raw_spin_trylock` ← `rt_mutex_adjust_prio_chain+0x2d4`, `x25` =
+`…43ce0`, **`waiter->lock == 1`**. The syscall's own frames overwrite the
+stamped region before the walk reads it, so this route is worse, not
+better. Kept behind the env knob.
+
+### The presence paradox (unresolved)
+
+- `GHOSTLOCK_POISON=1` (q[7]=`0xdead0000`): 5/5, fault at `0xdead0000`.
+- `GHOSTLOCK_LOCK=<init_task+slide>` (new knob, page starts nonzero): 4/4
+  the walk spins at step [5], i.e. it *did* read the planted q[7].
+- `GHOSTLOCK_POISON_P=1` (q[0]=q[3]=`0xdead0000`, q[7] left as the mirror),
+  `GHOSTLOCK_C=dead0000`, and every plain payload run: the first oops is
+  instead at `_raw_spin_trylock` with `waiter->lock == 5`, i.e. that run's
+  walk did **not** see the stamp at all.
+
+So the stamp's presence correlates with q[7] being a wild value, which has
+no kernel-side mechanism: the only instruction that reads anything before
+step [5] is the q[7] compare at step [3]. One of the two observations must
+be misattributed; the next step is to run the LOCK probe and the payload
+probe in the *same* boot with the same q[7], which the current knobs now
+allow (`GHOSTLOCK_LOCK` and `GHOSTLOCK_PAYLOAD` are independent).
+
+### Readback alternatives tried
+
+- `pid_max` (symbol `ffffff800ac3d668`) is shell-readable, unlike
+  `panic_on_oops` (permission denied). The in-flight poller shell died with
+  the boot before writing `/data/local/tmp/pm.txt`, so no datum yet.
+
+### Static checks done this pass (all consistent with the erase being reached)
+
+- `rb_erase_cached` has exactly three call sites in
+  `rt_mutex_adjust_prio_chain`; `lr=…+0x330` is the step-[7] one.
+- step [6] is `cmp x21,x23` (orig_lock, NULL from `rt_mutex_adjust_pi`) then
+  `owner(lock) & ~1 == top_task`; neither can fire for the all-zero mirror.
+- the `requeue` flag (w28) is cleared only when `waiter->prio == task->prio`
+  (130 vs 125 here) and `detect_deadlock` is on, so the requeue branch with
+  the dequeue is taken.
