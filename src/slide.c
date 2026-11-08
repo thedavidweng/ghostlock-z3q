@@ -783,9 +783,20 @@ void *slide_consumer_thread(void *arg __attribute__((unused))) {
     }
     int bootid_fd = open("/proc/sys/kernel/random/boot_id",
                          O_RDONLY | O_CLOEXEC);
-    for (int f = 0; f < 1; f++) {
+    int fires = getenv("GHOSTLOCK_DOUBLE") ? 2 : 1;
+    for (int f = 0; f < fires; f++) {
       if (!atomic_load(&slide_consume_go)) {
         break;
+      }
+      if (f > 0) {
+        /* Release the freeze so the stamper re-plants the waiter fields,
+         * then freeze again and fire. If the kernel cleared
+         * tree_entry.__rb_parent_color after the first stamp (RB_CLEAR_NODE
+         * from a late rt_mutex_dequeue), this second plant restores it and
+         * the second walk's step [7] must erase. */
+        pr_info("slide second fire: re-plant\n");
+        atomic_store(&slide_stamp_hold, 0);
+        usleep(3000);
       }
       atomic_store(&slide_fire_k, k);
       pr_info("slide futex words: wait=%u target=%u chain=%u waiter_tid=%d "
@@ -850,6 +861,9 @@ void *slide_consumer_thread(void *arg __attribute__((unused))) {
         char buf[64];
         ssize_t n = -1;
         if (bootid_fd >= 0) {
+          /* rewind: with GHOSTLOCK_DOUBLE this block runs twice and the
+           * second read would otherwise hit EOF */
+          lseek(bootid_fd, 0, SEEK_SET);
           errno = 0;
           n = read(bootid_fd, buf, sizeof(buf) - 1);
         }

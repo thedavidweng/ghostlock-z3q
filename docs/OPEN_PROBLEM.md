@@ -1160,3 +1160,48 @@ still ended with the shell unresponsive and the device rebooting before
 the trace could be read. Next: read the trace from the *adbd* side with
 tracing already off (the in-script read races the wedged walker), or
 write the trace to a file via a separate reader process before firing.
+
+### Addendum 9: double fire — the node is (re)cleared after our stamp
+
+`GHOSTLOCK_DOUBLE=1` (new) fires twice. After the first fire the consumer
+releases `slide_stamp_hold`, waits 3 ms, re-freezes and fires again on the
+same tid, so if the kernel cleared `tree_entry.__rb_parent_color` after the
+first stamp, the second plant restores it and the second walk must erase.
+
+Observed, first fire of the run:
+
+```
+stamp q0=ffffff800bc00000 q1=0000000000000000 q2=ffffff800b2eacec \
+      q6=ffffff800c000008 q7=ffffff800be00000 q8=0x82
+stamp C=...be00000 leak_p=...accd988 bootid_data=...accd998
+consumer sched_setattr pre tid=4755
+post-fire pid_max=32768            <- no store
+```
+
+The concurrency-aware interpretation is the important part:
+
+1. **We observe the stamp present at walk entry, after the walk.** If a
+   stamp were lost to the cross-CPU freeze race, the *next* walk (the
+   parent's sendmsg/exit path or the second fire) would still find
+   `lock == mirror` most of the time and erase. It never does across
+   dozens of runs, so this is not a lost-window artifact.
+2. **The stamp cannot be intact at step [7].** `q0 = 0xffffff800bc00000`
+   is not the node's own address (`0xffffffc0...`), so
+   `RB_EMPTY_NODE(&waiter->tree_entry)` must be false for the stamped
+   value; and `x25` (the walked waiter) is not reloaded between [5] and
+   [7] on the success path.
+3. Therefore, between the last `setsockopt` and the erase, the kernel
+   writes `node->__rb_parent_color = node` over our plant. The only
+   in-tree writer at that offset is `rt_mutex_dequeue()` →
+   `rb_erase_cached()` → `RB_CLEAR_NODE()`; `rb_link_node` (the enqueue)
+   would also clear the two children, but not q0.
+
+Consequence for the chain: the **write target `C = q[2]` is read at step
+[7] (so it can be any address we choose), but the W1/W2 stores only happen
+for a node whose parent-color word the kernel did not clear after our
+last stamp**. Choosing "fire as late as possible" is already done (the
+second fire re-plants 3000 us before the walk); the residual window is
+the syscall entry itself. The next experiment on the rooted 4.19 testbed
+is to re-plant the waiter *from inside the walker's context* — e.g. set
+`waiter->tree_entry` through `/dev/mem`-equivalent (no such node here) or Greybus — 
+which this device does not allow from EL0.
