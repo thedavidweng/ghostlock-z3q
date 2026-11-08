@@ -1020,3 +1020,12 @@ kernel, the identity of `task->pi_blocked_on` at walk time and the value of
 `[waiter]`. No unprivileged channel does that on this device; a rooted
 4.19 testbed (kprobe on `rt_mutex_adjust_prio_chain`) or a QEMU 4.19
 harness is the concrete next step.
+
+### Addendum 7: shrinking the fire delay changes nothing
+
+`usleep(10000)` before the freeze was reduced to `usleep(200)` (the 64
+pre-stamps already carry k, so nothing needs to settle). Fire at
+`C = pid_max+slide`: `post-fire pid_max=32768` again, `ret=0`, and the
+first oops afterwards is at `0x5` in a different tid. So neither the
+12 ms nor the ~0.2 ms gap produces the store; the clean `ret=0` with no
+store is what almost every fire looks like now.

@@ -759,7 +759,9 @@ void *slide_consumer_thread(void *arg __attribute__((unused))) {
               (int)syscall(SYS_gettid));
       /* let the stamper re-plant with this fire's hypothesis, then
        * freeze the copy so the walk reads one consistent field set */
-      usleep(10000);
+      /* The 64 pre-stamps already carry k, so do not linger: any window
+       * here lets the kernel clear task->pi_blocked_on before the walk. */
+      usleep(200);
       if (!getenv("GHOSTLOCK_NOFREEZE")) {
         atomic_store(&slide_stamp_halted, 0);
         atomic_store(&slide_stamp_hold, 1);
