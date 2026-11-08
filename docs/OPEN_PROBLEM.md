@@ -1103,3 +1103,38 @@ Next: calibrate `GHOSTLOCK_OFF` for the GSI kernel (sweep with
 kernel with full visibility, whether the node is cleared after the stamp
 and by whom. Tooling committed: `tools/tb_idle.sh`, `tools/tb_run.sh`,
 `tools/tb_full.sh`, `tools/tb_probe_test.sh`.
+
+### Testbed addendum: the walk-entry probe and the geometry problem
+
+`tools/tb_walk.sh` plants one kprobe with nested fetchargs, which the
+kernel accepts:
+
+```
+p:apc rt_mutex_adjust_prio_chain task=%x0 next=%x3 orig=%x2 \
+  pbo=+0x8f8(%x0):u64 pc=+0(+0x8f8(%x0)):u64 lk=+0x38(+0x8f8(%x0)):u64 \
+  pr=+0x40(+0x8f8(%x0)):u32
+```
+
+`pbo` is `task->pi_blocked_on`, `pc` its `tree_entry.__rb_parent_color`,
+`lk` its `lock`. One firing settles the whole question (is `lk` the planted
+mirror, is `pc` the plant or the self-pointer).
+
+On the GSI kernel the fire with the z3q geometry (offset 0x80, mirror at a
+verified-zero page `0xffffff8009c00000+0x2000`, P at `+0x0`, C at
+`+0x1000`, q6 a live task) **wedges the consumer in the kernel** (the
+exploit log ends at `sched_setattr pre`, load average climbs, and the
+device eventually reboots). That is consistent with the stamp landing on a
+*different* qword than `q[7]` (so `waiter->lock` becomes a mapped nonzero
+value and step [5] spins), i.e. the `gsr -> waiter` offset differs from
+z3q's `0x80` on this kernel. So the overlay itself works there; only the
+calibration is missing.
+
+Practical notes for the next testbed session:
+- `echo 0 > tracing_on` before reading `trace`, and read it via `dd`/`tail`
+  rather than `grep` (reads raced with the spinning walker).
+- set `panic_on_oops=0` (it did not stop the eventual reboot — a watchdog
+  or the wedged task did).
+- the exploited task spins with preemption off, so prefer one kprobe with
+  a filter (`lk == <LOCK>`) to keep the buffer small, and expect the
+  device to need a reboot per attempt.
+- `adb root` must be redone after every reboot; `kptr_restrict` resets to 2.
