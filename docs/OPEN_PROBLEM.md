@@ -954,3 +954,22 @@ The signal-based upstream choreography was tried and reverted: on this
 build the waiter either returned `ETIMEDOUT` anyway or never returned, and
 the fire result was unchanged. The timeout choreography (`errno=110`) is
 the one that consistently produces the log sequence above.
+
+### Addendum 4: classification of four fires at C=0xdead0000, and the q[1] probe
+
+`tools/classify_fire.sh` fires four boots with `GHOSTLOCK_C=dead0000` and
+classifies the first oops: **no run produced the erase signature** — two
+died at `AT VIRTUAL ADDRESS 0000000000000005` (step [5] with
+`waiter->lock == 5`, i.e. the walk did not see the overlay) and two at
+`0000000000000048` (`schedule+0x74`, `current == NULL`).
+
+A coverage probe `GHOSTLOCK_POISON_R` (q[1] = `0xdead0000`) was added: with
+the stamp landed and the erase reached, `rb_erase_cached+0x20` must fault
+at exactly `0xdead0010`. The single run executed faulted at `0x5` instead
+(overlay not seen), so the probe is still unexercised.
+
+The `lock == 5` value is the consumer's `sched_nice` (5), which lives in the
+`sched_attr` copy on the *consumer's* kernel stack — the strongest hint so
+far that the walked `pi_blocked_on` in those runs points at a frame that
+is not the stamped futex frame, despite the low bits of `x25` matching
+(`…ce0`) in every captured oops.

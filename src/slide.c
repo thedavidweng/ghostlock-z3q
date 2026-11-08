@@ -628,6 +628,10 @@ static void slide_stamp_build(int k) {
    * landed, step [5]'s raw_spin_trylock fails and the walk spins, so the
    * consumer never logs "sched_setattr ret=". A returning fire therefore
    * proves the walk did NOT read this value. */
+  if (getenv("GHOSTLOCK_POISON_R"))
+    q[1] = 0xdead0000ULL;    /* coverage probe: with the stamp landed the
+                              * erase reads rb_right->rb_left and faults at
+                              * 0xdead0010 in rb_erase_cached+0x20 */
   {
     const char *le = getenv("GHOSTLOCK_LOCK");
     if (le)
