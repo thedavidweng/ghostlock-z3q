@@ -1138,3 +1138,25 @@ Practical notes for the next testbed session:
   a filter (`lk == <LOCK>`) to keep the buffer small, and expect the
   device to need a reboot per attempt.
 - `adb root` must be redone after every reboot; `kptr_restrict` resets to 2.
+
+### Testbed: safe sentinel calibration (in progress)
+
+New knobs in `src/slide.c`:
+- `GHOSTLOCK_SENTINEL=1` — q[0..9] = `0xdead0000+i` (unmapped; the walk
+  faults, needs `panic_on_oops=0`).
+- `GHOSTLOCK_ZBASE=<hex>` — q[i] = `ZBASE + 0x1000*(i+1)`, i.e. every
+  waiter field becomes its own **verified-zero page**. The walk then
+  dereferences only mapped zeros (trylock succeeds, `rb_erase` reads
+  zeros, the step-[9] task looks TASK_RUNNING), so it should *complete*
+  and leave the apc trace readable. The page offset of `pc`/`lk` then
+  identifies exactly which qword landed on `tree_entry.__rb_parent_color`
+  and on `lock`, which gives the `gsr -> waiter` offset `X` directly:
+  `X = 0x80 + 8*((pc - ZBASE)/0x1000 - 1)` (and the same for `lk` must
+  agree with `+0x38`).
+
+On the GSI kernel eleven consecutive pages from `__arm64_sys_getuid +
+0x1b31ae4 + 0x1000` read as zero, so the mode is usable, but the run
+still ended with the shell unresponsive and the device rebooting before
+the trace could be read. Next: read the trace from the *adbd* side with
+tracing already off (the in-script read races the wedged walker), or
+write the trace to a file via a separate reader process before firing.

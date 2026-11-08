@@ -644,6 +644,25 @@ static void slide_stamp_build(int k) {
       q[0] = (uint64_t)strtoull(qe, NULL, 16);
       q[3] = q[0];
     }
+    const char *zb = getenv("GHOSTLOCK_ZBASE");
+    if (zb) {
+      /* Safe geometry calibration: every waiter qword gets its own
+       * verified-zero page, so the walk's pointer derefs all hit mapped
+       * zeros (trylock succeeds, rb_erase reads zeros, the step-[9] task
+       * looks TASK_RUNNING) and the walk completes instead of faulting.
+       * The page offset then identifies which qword landed where. */
+      uint64_t zbase = (uint64_t)strtoull(zb, NULL, 16);
+      for (int i = 0; i < 10; i++)
+        q[i] = zbase + 0x1000ULL * (uint64_t)(i + 1);
+    }
+    if (getenv("GHOSTLOCK_SENTINEL")) {
+      /* Geometry calibration: put a distinct sentinel in every waiter
+       * qword so a single walk tells us which qword lands on which
+       * rt_mutex_waiter field. Sentinels are unmapped, so the walk faults
+       * (run with panic_on_oops=0 on a testbed). */
+      for (int i = 0; i < 10; i++)
+        q[i] = 0xdead0000ULL + (uint64_t)i;
+    }
   }
 }
 
