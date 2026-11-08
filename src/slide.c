@@ -636,6 +636,14 @@ static void slide_stamp_build(int k) {
     const char *le = getenv("GHOSTLOCK_LOCK");
     if (le)
       q[7] = (uint64_t)strtoull(le, NULL, 16);
+    const char *te = getenv("GHOSTLOCK_TASK");
+    if (te)
+      q[6] = (uint64_t)strtoull(te, NULL, 16);
+    const char *qe = getenv("GHOSTLOCK_Q0");
+    if (qe) {
+      q[0] = (uint64_t)strtoull(qe, NULL, 16);
+      q[3] = q[0];
+    }
   }
 }
 
@@ -652,6 +660,14 @@ static void slide_stamp_prepare(void) {
     pr_info("slide stamp off=%#x\n", slide_stamp_off);
   }
   slide_stamp_build(0);
+  {
+    uint64_t *q0 = (uint64_t *)(slide_stamp_buf + slide_stamp_off);
+    pr_info("slide stamp q0=%016llx q1=%016llx q2=%016llx q6=%016llx "
+            "q7=%016llx q8=%016llx\n",
+            (unsigned long long)q0[0], (unsigned long long)q0[1],
+            (unsigned long long)q0[2], (unsigned long long)q0[6],
+            (unsigned long long)q0[7], (unsigned long long)q0[8]);
+  }
   pr_info("slide stamp: C=%016llx leak_p=%016llx bootid_data=%016llx "
           "task=%016llx lock=%016llx\n",
           (unsigned long long)(SLIDE_SYSCTL_BOOTID_IMAGE + slide_slide),
@@ -1198,7 +1214,8 @@ static int slide_leak_from_dmesg(void) {
 }
 
 int slide_leak_kernel_base(void) {
-  if (slide_leak_from_kallsyms() || slide_leak_from_dmesg()) {
+  if (!getenv("GHOSTLOCK_NOKALLSYMS") &&
+      (slide_leak_from_kallsyms() || slide_leak_from_dmesg())) {
     return 1;
   }
   if (getenv("GHOSTLOCK_DIAG")) {

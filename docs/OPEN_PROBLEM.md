@@ -1058,3 +1058,48 @@ with `RB_CLEAR_NODE` (`node->__rb_parent_color = node`) between the last
 known to run after the waiter has returned from `futex_wait_requeue_pi`.
 That call site is the thing to find next (kprobe on `rt_mutex_dequeue`,
 `remove_waiter`, `rt_mutex_cleanup_proxy_lock` in a rooted 4.19 testbed).
+
+## 2026-11-07 (testbed): rooted 4.19.191 GSI with kprobes and arbitrary reads
+
+The lab's `R9PTB11EYLW` (TrebleDroid GSI) runs **4.19.191** and `adb root`
+gives uid 0. It is the instrumented 4.19 testbed this blocker needs:
+
+- `tracefs` is writable at `/sys/kernel/tracing`; `kprobe_events` exists.
+  Note `tracing_on` is 0 after boot and an enabled kprobe must be disabled
+  (`echo 0 > events/kprobes/<e>/enable`) before `echo > kprobe_events`,
+  otherwise the clear fails with `Device or resource busy`.
+- kprobe **fetchargs support `@ADDR`**, i.e. an arbitrary kernel read:
+  `p:scr __arm64_sys_getuid v=@0xffffff8009c01090:u64` prints 8 bytes of
+  kernel memory per firing. This is how data symbols can be found even
+  though `CONFIG_KALLSYMS_ALL` is off here (only text symbols in
+  `/proc/kallsyms`).
+- Zero pages for the fake lock/payload were located with that read:
+  `0xffffff8009c00000` and `0xffffff800c000000` at the boot where
+  `__arm64_sys_getuid == 0xffffff80080ce51c` (kernel VAs slide per boot;
+  the offset from that symbol is `0x1b31ae4`).
+- Live `task_struct` pointers can be captured per boot from a
+  `finish_task_switch` probe (`t=%x0`), which is what step [9] needs to
+  avoid a bogus `wake_up_process`.
+
+The exploit itself runs on the testbed (`LD_PRELOAD` under `adb root`;
+its log goes to `/sdcard/Download/log_*.txt`, not `/data/local/tmp`).
+With `GHOSTLOCK_NOKALLSYMS=1` (new) it takes the forced-slide/race path,
+`GHOSTLOCK_SLIDE_ONLY=1` (new) parks it after the slide race so the
+target-specific stages never run, and `GHOSTLOCK_TASK`/`GHOSTLOCK_Q0`
+(new) let every planted address be supplied literally.
+
+First run (LOCK=`0xffffff8009c02090`, P=`0xffffff8009c00090`,
+C=`0xffffff8009c01090`, TASK=a real task): the choreography reproduces
+(requeue EDEADLK, waiter ETIMEDOUT, stamp built with the override values),
+then the fire **panics inside `sched_setattr`** with no `post-fire` line —
+on this kernel the overlay almost certainly lands at a different
+`gsr -> waiter` offset than the z3q's `0x80`, so the walk reads the real
+lock and dies in step [10]/[11].
+
+Next: calibrate `GHOSTLOCK_OFF` for the GSI kernel (sweep with
+`GHOSTLOCK_POISON` and look for the `0xdead0000` fault), then instrument
+`remove_waiter` (`lock=%x0 waiter=%x1 node=+0(%x1):u64`) and
+`rt_mutex_adjust_prio_chain` (`orig=%x2 next=%x3`) to see, in one 4.19
+kernel with full visibility, whether the node is cleared after the stamp
+and by whom. Tooling committed: `tools/tb_idle.sh`, `tools/tb_run.sh`,
+`tools/tb_full.sh`, `tools/tb_probe_test.sh`.
