@@ -1280,3 +1280,37 @@ no probe clobbering), `tools/tb_sp.sh` (`%sp` capture), plus the
 Note for future flows: pass payload addresses to the device as **hex**
 strings; decimal values made `strtoull(...,16)` overflow to
 `0xffffffffffffffff` and silently planted garbage in one measurement.
+
+## 2026-11-09: why the testbed cannot carry this overlay (and why z3q can)
+
+Read `do_ip_setsockopt` straight out of the GSI kernel with the `@ADDR`
+reader (prologue `sub sp, sp, #0x190`) and disassembled it with capstone.
+The MCAST_JOIN_SOURCE_GROUP copy is at `+0x474`:
+
+```
+0xffffff8008f094c8 add  x0, sp, #0x20        ; &greqs
+0xffffff8008f094cc mov  w2, #0x108           ; 264
+0xffffff8008f094d0 bl   __arch_copy_from_user
+0xffffff8008f094d8 ldrh w8, [sp, #0x28]      ; greqs.gsr_group.ss_family
+```
+
+A kprobe at `do_ip_setsockopt+0x474` reading `+0xa0(%sp)`, `+0xa8(%sp)`,
+`+0xb0(%sp)`, `+0xb8(%sp)` shows exactly the planted q0..q3
+(`ZP, 0, ZC, ZP`), so the overlay content is correct.
+
+Geometry, n.b. offsets from the syscall's stack top SP0:
+
+| kernel | do_ip_setsockopt frame | `greqs` | copy base | futex `rt_waiter` |
+| --- | --- | --- | --- | --- |
+| GSI 4.19.191 | 0x190 | `sp+0x20` | `SP0-0x170` | `SP0-0x338` |
+| z3q 4.19.113 | — (+CFI springboards) | — | `SP0-0x3a0` | `SP0-0x320` |
+
+On the GSI the copied buffer spans `[SP0-0x170, SP0-0x68)` and can never
+reach a waiter at `SP0-0x338`; no `GHOSTLOCK_OFF` value helps, because the
+offset only shifts the buffer *within* that frame. On z3q the Samsung
+CFP_JOPP springboards on every indirect call add ~0x230 of frame depth, so
+the same `setsockopt` lands at `SP0-0x3a0` and the waiter is inside the
+264-byte window. That is why the port works on z3q and why the GSI can
+only be used with a deeper carrier syscall (the upstream pselect route,
+or `sendmsg` with a large control buffer) — to be measured the same way
+with a `+offset(%sp)` probe at the copy site.
