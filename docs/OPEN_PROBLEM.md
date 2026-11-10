@@ -1842,3 +1842,38 @@ percent of boots; the burst observed is 4-5 consecutive clean fires. The
 next reduction is to drop to five fires: four to locate the task, one
 write of `task->cred = &init_cred` (current_cred uses `cred`, not
 `real_cred`), and let the parent's `getuid()` be the verification.
+
+## Why `cred = &init_cred` cannot work (2026-09-11 panic disassembly)
+
+`rb_erase_cached+0x188` is `str x10,[x9]` — the instruction that stores the
+node's `__rb_parent_color` into the *child* node after the parent's child
+slot has been updated. So in the one-store branch the kernel still does
+
+```
+parent->rb_left/right = child      (writes child into parent_color+8)
+child->__rb_parent_color = parent  (writes parent into child+0)
+```
+
+Both q0 (parent) and q2 (child) are *dereferenced for a write*, so any
+value the gadget writes must itself be a writable kernel address.
+`init_cred` is `const` in read-only memory, so it can be neither q0 nor
+q2 without faulting. That is exactly what every attempt showed
+(`write to read-only memory at init_cred+0` and `+8`).
+
+Consequences for the endgame:
+
+- Pointing `task->cred`/`real_cred` at `init_cred` is impossible with this
+  gadget.
+- The written value must be a writable kernel page. The only such page
+  with a known address is a verified-zero image page (e.g.
+  `_text+0x4080000`, proven writable and zero) — so a **fake cred must be
+  built in that page**, and its pointer-only fields (`user_ns`, `user`,
+  `group_info`, `security`) can be written with further gadget stores.
+- Capability masks are plain bit values, not pointers, so they cannot be
+  written directly; a fake cred built from a zero page has uid=0 and
+  caps=0. That is uid 0 without capabilities, which is not usable root on
+  this SELinux-enforcing build.
+
+Verified-good state this run: the five-fire chain reaches the exploit task
+on every boot that survives the stamp clobber (4/4 phases land; the 5th
+fire is the write).
