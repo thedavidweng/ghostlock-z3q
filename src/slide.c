@@ -817,6 +817,18 @@ void *slide_consumer_thread(void *arg __attribute__((unused))) {
       /* The 64 pre-stamps already carry k, so do not linger: any window
        * here lets the kernel clear task->pi_blocked_on before the walk. */
       usleep(200);
+      /* Log BEFORE freeing the stamper: pr_info is a write+fsync that
+       * takes milliseconds, and any delay between the last stamp and the
+       * walk is time an EL0 IRQ has to overwrite the stamped stack frame
+       * on the waiter's CPU (measured ~50% loss with the log inside the
+       * window). */
+      {
+        int calls0 = atomic_load(&slide_consume_calls);
+        atomic_store(&slide_consume_calls, calls0 + 1);
+        errno = 0;
+        pr_info("slide consumer sched_setattr pre tid=%d nice=0 k=%d\n",
+                tid, k);
+      }
       if (!getenv("GHOSTLOCK_NOFREEZE")) {
         atomic_store(&slide_stamp_halted, 0);
         atomic_store(&slide_stamp_hold, 1);
@@ -842,11 +854,6 @@ void *slide_consumer_thread(void *arg __attribute__((unused))) {
           __asm__ volatile("yield" ::: "memory");
         }
       }
-      int calls = atomic_load(&slide_consume_calls);
-      atomic_store(&slide_consume_calls, calls + 1);
-      errno = 0;
-      pr_info("slide consumer sched_setattr pre tid=%d nice=0 k=%d\n",
-              tid, k);
       if (getenv("GHOSTLOCK_NOFIRE")) {
         /* Trace-only mode: keep the stamped waiter alive and never walk
          * it, so a kprobe trace can show what else touches the node. */

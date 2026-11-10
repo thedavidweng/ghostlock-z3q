@@ -1432,3 +1432,55 @@ Also re-checked the shipped `remove_waiter` (0xffffff8008147db4): it does
 `mrs x20, SP_EL0` and `str xzr, [x20, #0x8f8]`, i.e. it clears
 **current's** `pi_blocked_on`, not the waiter task's — the dangle model
 used by the port is correct on this binary.
+
+# SOLVED 2026-11-09: the write primitive fires on the S20
+
+First confirmed end-to-end arbitrary write on the device, unprivileged
+shell, with the shipped kernel:
+
+```
+boot0=acb95721-8758-4f77-8ae9-59537e464214      (stock UUID)
+boot1=0080d30b-80ff-ffff-8ae9-59537e464214      (after the fire)
+[4383][+] slide CHILD CONFIRMED write landed k=0
+```
+
+`0080d30b-80ff-ffff-…` is the little-endian rendering of the planted
+`P = payload_p` (`0xffffff800bd38000` at slide 0x138000), i.e. step [7]'s
+`rb_erase_cached` ran and its W1 store landed in `sysctl_bootid`. The
+whole chain of earlier "no write" results was a **timing artifact**:
+
+## Root cause
+
+The consumer logged `slide consumer sched_setattr pre` (an `fsync`ed
+write) *between* freezing the stamper and issuing `sched_setattr`. That
+log takes ~1 ms. During it the stamped region sits on the waiter task's
+kernel stack, and any EL0 IRQ on that CPU writes its entry frame and
+handler frames over exactly that region. With ~250–500 Hz per-CPU
+interrupts, a 1 ms window loses the stamp in roughly half of all runs —
+which is the ~50 % "planted_used=no" rate measured with the
+page-crossing probe, and the reason single fires were not reproducible.
+
+## Fix
+
+Move the log (and its fsync) **before** the freeze, so the sequence is
+`log -> halt -> fire` and the halt→walk gap is microseconds:
+
+```c
+usleep(200);
+{ /* log "pre" here, while the stamper is still refreshing the frame */ }
+if (!NOFREEZE) { halted = 0; hold = 1; }
+if (!NOFREEZE) { spin until halted; }
+sched_setattr_tid(tid, 5);
+```
+
+Evidence that the stamp now lands: with the page-crossing fake lock
+(q[7] = last `.bss` page + 0xfe0) the `waiter->lock == 5` residue
+disappeared from five consecutive fires, and the validation payload
+changed `boot_id` on the first try (above).
+
+## What this unblocks
+
+Q1 (erase) and the write primitive are now solved on hardware. The next
+stages are the ones the port was built for: point W1 at
+`random_table[8].data` to turn `boot_id` into the read primitive (Q2),
+then the documented configfs-fops read window and `commit_creds(&init_cred)`.
