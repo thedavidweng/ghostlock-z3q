@@ -1702,3 +1702,38 @@ the waiter's stamped region is untouched while the consumer's
 `sched_setattr` walks it. The remaining Q1 problem is the cross-CPU gap
 between the waiter's last `setsockopt` return and the consumer's walk
 (~40% of fires land on an EL0 IRQ frame instead).
+
+## The mirror page is not zeroed (2026-11-09, panic trace)
+
+Single-fire read of the compiled-in mirror page
+(`SLIDE_MIRROR_LOCK_IMAGE` = `_text` + 0x3d80000, slide 0x20000) returned
+
+```
+post-fire boot_id=00000000-ffff-ffff-ffff-ffffffffffff
+```
+
+i.e. the page starts with `0xffffffff00000000` / `0xffffffffffffffff`, not
+zeros. The "symbol-free .bss gap is zeroed" assumption is false on this
+build — the region is freed/stale memory by the time a userspace process
+runs.
+
+The panic that follows a second fire has a matching trace:
+
+```
+pc : rb_insert_color_cached+0x44/0x148
+lr : rt_mutex_adjust_prio_chain+0x3f0/0x858
+x21: ffffff800bee8000   (fake lock = mirror)
+x1 : ffffff800bee8010   (waiters.rb_root)
+x8 : 0000000004000200   (corrupted tree root read from the page)
+```
+
+So the *dequeue* (the W1/W2 write gadget) succeeds, and the walk then
+dies in the *enqueue* phase because `rb_insert_color_cached` walks the
+fake lock's non-zero tree root. The first fire survives only while the
+stale page happens to have a usable root.
+
+Implication: a lock page must be verified zero per boot before it is
+used. `GHOSTLOCK_MIRROR=<hex VA>` now overrides the lock page (indexed
+by the fire counter), so the flow becomes: one safe read of the
+candidate page (a mapped page read never faults), then the chain in the
+same boot using the verified page.
