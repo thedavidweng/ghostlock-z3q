@@ -1663,3 +1663,26 @@ keeping the actual `tasks` node address (`node = v`, `task = v -
 Shipped-binary chain constants used: `tasks` 0x540, `tasks.prev` 0x548,
 `mm` 0x590, `mm->pgd` 0x58, `comm` 0x800, `memstart_addr`
 0xffffff800a4c04c0, `PGTABLE` 3-level VA39 (shifts 30/21/12).
+
+## real_parent shortcut (2026-11-09)
+
+Walking `init_task.tasks.prev` newest-first shows the race child first
+(`glxchild`), so the exploit task is one `real_parent` hop away instead of
+a multi-hundred-fire list walk. `real_parent` is the PORTING-verified
+0x650 pair. Chain steps: node -> comm ("glxchild") -> real_parent ->
+comm ("glx9z3q") -> mm -> pgd -> memstart_addr -> three page-table
+levels -> payload physmap VA.
+
+Observed on device (`log_20261109_201205`):
+
+```
+CHAIN start init=ffffff800acef980 va=00000079e1c28000 fires=4000
+CHAIN step=0 val=ffffffc19ed2d180 task=ffffffc19ed2cc40 done=0
+```
+
+Then the kernel panicked inside the next walk with a non-canonical
+address. That is a *missed stamp*, not a chain logic error: a fire whose
+setsockopt frame was overwritten before the PI walk leaves stack residue
+in the waiter's tree pointers and the rb walk chases it. The remaining
+work is the timing problem in Q1 (halt handshake vs. EL0 IRQ window),
+not address derivation.
