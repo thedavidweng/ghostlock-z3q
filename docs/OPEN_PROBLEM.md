@@ -1737,3 +1737,23 @@ used. `GHOSTLOCK_MIRROR=<hex VA>` now overrides the lock page (indexed
 by the fire counter), so the flow becomes: one safe read of the
 candidate page (a mapped page read never faults), then the chain in the
 same boot using the verified page.
+
+## `empty_zero_page` cannot be P (2026-11-09)
+
+Control read of `empty_zero_page` (link `0xffffff800a4d3000`):
+
+```
+Unable to handle kernel write to read-only memory at virtual address ffffff800a6bb008
+x0 = ffffff800a6bb000                      (P)
+```
+
+So the fire lands, and W2 (`*(u64 *)(P+8) = L`) faults because the zero
+page's image mapping is read-only. Any read target P must be **writable
+at P+8**; read-only image pages (rodata, empty_zero_page) are unusable
+as P.
+
+Practical consequence for finding a zero fake-lock page: the page must
+be writable, mapped, and zero at `+0x10` (waiters root) and `+0x38`
+(owner). .bss qualifies as writable, but the compiled-in mirror page is
+not zero; a page must be verified with a single safe read on the test
+boot before it is used for a fire.
