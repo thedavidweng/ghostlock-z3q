@@ -1788,3 +1788,31 @@ each page must be verified zero.
 Remaining work: verify the .bss pages used for idx 1..N (or find a
 contiguous zero region), and make the ~5th+ fire reliable enough to
 finish mm -> pgd -> page tables -> payload physmap VA.
+
+## Direct cred swap: the promising endgame (2026-11-09)
+
+No page tables and no payload page are needed for root if the write gadget
+can repoint the exploit task's `cred` at the real `init_cred`
+(`SLIDE_INIT_CRED_IMAGE` = 0xffffff800a4d60d0):
+
+- `task_struct.cred` is at 0x7f8 (`__arm64_sys_getuid`: `ldr x8,[x0,#0x7f8]`,
+  uid at +4), `real_cred` at 0x7f0.
+- `init_cred` is `const` and lives in read-only memory, so the simple two-store
+  path (`*(L)=P`, `*(P+8)=L`) faults at `init_cred+8`. The one-store branch
+  (`rb_left == NULL`) writes only `__rb_change_child`, i.e. `*(P+8) = rb_right`,
+  so with `P = task+0x7e8`, `rb_right = &init_cred` the write lands exactly on
+  `task->real_cred` (and `P = task+0x7f0` on `task->cred`).
+- Chain phases on device now: 0 tasks.prev, 1 comm, 2 real_parent, 3 comm,
+  4 write real_cred, 5 write cred, 6 verify read of `task->cred`.
+
+Observed: the first four phases land (the log shows the exploit task found
+via `real_parent`), then the write fire panics inside
+`rb_erase_cached+0x188` with a write to `init_cred+0`. That PC is the
+both-children branch (`rb_set_parent_color(tmp, parent, BLACK)`), which
+requires `rb_left != NULL` — i.e. the stamp in effect at the write fire was
+not the intended `{P=task+0x7e8, right=init_cred, left=0}`. Two real bugs
+were fixed already (the write target was armed only after the fire, leaving
+`P = 0`, which planted `init_cred` into the mirror root). The remaining
+mystery: which field aliases the left child for the write stamp. Needs a
+per-fire dump of the stamped qwords (shared memory, not a log write) to
+resolve.
