@@ -892,7 +892,7 @@ void *slide_consumer_thread(void *arg __attribute__((unused))) {
         /* nice 0 would make task->prio (120) equal the *unstamped*
          * waiter's recorded prio, so rt_mutex_adjust_pi() would return
          * early and a missed stamp would look like a clean no-op. */
-        ret = sched_setattr_tid(tid, 5);
+        ret = sched_setattr_tid(tid, 5 + f);
         saved_errno = errno;
       }
       /* readback BEFORE any other syscall or log write: after a
@@ -944,6 +944,12 @@ void *slide_consumer_thread(void *arg __attribute__((unused))) {
       if (ret == 0) {
         int sched_ok = atomic_load(&slide_consume_sched_ok) + 1;
         atomic_store(&slide_consume_sched_ok, sched_ok);
+      }
+      {
+        uint64_t *qb = (uint64_t *)(slide_stamp_buf + slide_stamp_off);
+        pr_info("slide fire%d buf q0=%016llx q2=%016llx q7=%016llx idx=%d\n",
+                f, (unsigned long long)qb[0], (unsigned long long)qb[2],
+                (unsigned long long)qb[7], atomic_load(&slide_fire_idx));
       }
       /* KEEP the stamper frozen (hold stays 1): the task's pi_blocked_on
        * still points at the waiter, so any later walk reads these fields;

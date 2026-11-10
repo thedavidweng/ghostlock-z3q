@@ -1538,3 +1538,46 @@ device, so the payload page is now the single blocker, exactly the
 roadmap item of §6.5 (vmemmap route). The 16-byte read primitive
 (`boot_id` serving memory at a writable `P`) is available and is the
 natural tool for that route.
+
+## SOLVED 2026-11-09 (second): multiple writes per boot
+
+Two distinct writes in one boot, both confirmed by the child and by
+`boot_id`:
+
+```
+fire0  boot_id=0080c60b-…
+       buf q0=ffffff800bc68000 q2=… q7=ffffff800be68000 idx=0
+second fire: re-plant
+fire1  boot_id=00d0e60b-…
+       buf q0=ffffff800be6d000 q2=… q7=ffffff800be69000 idx=1
+[+] CHILD CONFIRMED write landed  (twice)
+```
+
+Two fixes were needed on top of the IRQ-window fix:
+
+1. **`sched_nice` must change between fires.** `__sched_setscheduler`
+   short-circuits when the policy and nice are unchanged, so a second
+   `sched_setattr(tid, 5)` never reaches `rt_mutex_adjust_pi` — the walk
+   simply does not run. The fire now uses `nice = 5 + fire_index`.
+2. **A fresh mirror page per fire** (`slide_fire_idx`,
+   `SLIDE_MIRROR_LOCK_IMAGE + slide + 0x1000*idx`): the first walk leaves
+   the `rt_waiter` linked into the fake lock's rbtree, so reusing the same
+   page makes the second walk operate on a stale tree.
+
+Also: `GHOSTLOCK_P2`/`GHOSTLOCK_C2` give the second fire its own P/C, and
+`GHOSTLOCK_KEEPGOING` lets a fire after a successful one still run.
+
+## What the primitive can and cannot write
+
+- `P = 0` is a valid payload: with `q0 = 0`, `rb_erase` takes the
+  `parent == 0` branch, so **W1 writes 0 at C and W2 is skipped** (it
+  writes the mirror root instead). That gives a clean zero-write.
+- Any other `P` must have `P+8` writable, because W2 stores `C` there.
+- Consequently the primitive can only place **pointers into writable
+  kernel memory** (or zeros). It cannot plant text pointers, so a fake
+  `file_operations` table has to be a page whose bytes EL0 supplies — the
+  physmap payload page. With multi-fire and the 8-byte read primitive
+  (`C = random_table[8].data`, `P = address`, boot_id returns the 8 bytes
+  at `P` and clobbers `P+8` with `C`), the remaining work is to walk
+  `init_task -> tasks -> our task -> mm -> page tables` to find the
+  physical page behind a userspace-controlled pointer, then install it.
