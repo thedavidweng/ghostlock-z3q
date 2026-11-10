@@ -1373,3 +1373,34 @@ Next probes to distinguish them:
 3. Compare `x19` with the waiter task's tid from the log — if it is not
    the waiter thread, the choreography is racing in a way the port has
    not accounted for.
+
+### 2026-11-09 (S20): page-crossing lock probe — the walk often does not run
+
+`tools/s20_x6.sh` plants q[7] = the last mapped `.bss` page + 0xfe0
+(`*(A) == 0`, `*(A+0x20)` in the next, unmapped page), so a stamped walk
+must fault at step [6] and dump `x19`/`x21`/`x25`. Five boots:
+
+| run | slide | first oops | x21 | x25 |
+| --- | --- | --- | --- | --- |
+| r1 | 0xc0000 | `0x5` in `_raw_spin_trylock` | 5 | `ffffff80180ebce0` |
+| r2 | 0x58000 | `0x48` `schedule+0x74` | `ffffffff` | `ffffffc13a96eb2c` |
+| r3 | 0x120000 | `0x48` | `ffffffff` | `ffffffc18567eb2c` |
+| r4 | 0x30000 | `0x48` | `ffffffff` | `ffffffc1395d8fac` |
+| r5 | 0x1d0000 | `0x48` | `ffffffff` | `ffffffc184f79eec` |
+
+No run faulted at `A+0x20`, so in none of them did the walk read the
+planted lock. r1 shows the `waiter->lock == 5` residue (the consumer's
+`sched_nice`), r2-r5 die in the secondary `schedule` crash with no walk
+evidence at all. Compare this with `GHOSTLOCK_POISON` (q[7] =
+`0xdead0000`), which faulted at `0xdead0000` in 5/5 runs: the walk reads
+the planted lock **when the planted value is a faulting one** and appears
+not to when it is a valid address. That is not mechanistically possible
+for one copy_from_user, so at least one of the two observation classes is
+sampling a different state (different run, different dangle, or a walk
+that never happened).
+
+Practical conclusion: on z3q the choreography is not reproducible enough
+to reason from single runs. A fire must be *classified* before its oops is
+interpreted — `planted_used` (x21 == q7), `walk_ran` (any fault in
+`rt_mutex_adjust_prio_chain`) and `dangle` (step [9] wake of q6) are three
+separate facts and the current harness conflates them.
