@@ -1314,3 +1314,27 @@ the same `setsockopt` lands at `SP0-0x3a0` and the waiter is inside the
 only be used with a deeper carrier syscall (the upstream pselect route,
 or `sendmsg` with a large control buffer) — to be measured the same way
 with a `+offset(%sp)` probe at the copy site.
+
+### 2026-11-09 (S20): six more fires, and the crash is not the kill
+
+`tools/classify_r2.sh` fired six boots with `GHOSTLOCK_POISON_R=1`
+(q[1] = `0xdead0000`, q[7] = mirror, so step [5] cannot fault on the lock).
+The erase signature `0xdead0010` never appeared; five boots' first oops was
+`AT VIRTUAL ADDRESS 0000000000000048` (`schedule+0x74`, `current == NULL`)
+and one boot produced no oops at all.
+
+Repeating the fire **without** `timeout -s KILL` (process left parked)
+still took the device down within ~3 s (`boot1` empty, adb gone), so the
+fatal state is created by the walk itself, not by `do_exit` on the
+harness. Combined with the earlier discriminator (step [9] reaches
+`wake_up_process(q[6])` on the unowned mirror), the picture is:
+
+1. the overlay's lock word is read (mirror, unowned) — stamp is present;
+2. step [7] still evaluates `RB_EMPTY_NODE(&waiter->tree_entry)` true;
+3. the walk then enqueues the waiter into the mirror and wakes q[6];
+4. the kernel dies seconds later in the scheduler with `current == NULL`.
+
+Point 2 remains the single unexplained fact. Note (3): the walk leaves the
+waiter linked in the fake lock's tree and leaves the task's
+`pi_blocked_on` dangling, which is presumably what makes the later
+scheduler crash inevitable.
