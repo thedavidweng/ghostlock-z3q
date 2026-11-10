@@ -1894,3 +1894,126 @@ SIGUSR1 wake, and the cred-write phases (which only run after step 3).
 Known-good datapoints this session: `BUF fire=3 ph=3` read buffer and
 `BUF fire=4 ph=4` write buffer both correct; the panic is always the
 read-only `init_cred` store.
+
+## 2026-11-09 (offline): the capability mask is writable, and the chain drops to four fires
+
+No device was attached for this pass, so everything below is derived from the
+shipped `vmlinux` (disassembly + RELA) and the previous session's device logs.
+Nothing here is device-verified yet.
+
+### The last blocker was mis-stated
+
+The previous section concluded "capability masks are plain bit values, not
+pointers, so they cannot be written directly". That is only true of the
+*ivory-tower* form of the primitive. The erase stores `q0` itself
+(`*(L) = q0`), so any 64-bit value that is also a **writable kernel address**
+can be stored. The mask is then whatever the low 38 bits of that address are
+(`cap_effective` is two u32s; caps 0..31 read `[cred+0x38]`).
+
+`PAGE_OFFSET` is fixed at `0xffffffc000000000` (probe-verified, §7) and
+`PAGE_OFFSET mod 2^38 == 0`, so
+
+```
+CAPS_VALUE_VA = 0xffffffc0ffffffff
+caps          = 0xffffffc0ffffffff & 0x3fffffffff = 0x00000000ffffffff
+```
+
+i.e. **every capability in `cap_effective[0]`**, including `CAP_DAC_OVERRIDE`,
+`CAP_SETUID/SETGID/SETPCAP`, `CAP_SYS_ADMIN`, `CAP_SYS_PTRACE`, `CAP_SYS_MODULE`.
+The value and the W2 side-store (`value+8`) both land inside the fixed 16 GB
+linear map (`0xffffffc000000000..0xffffffc400000000`), so neither store faults;
+the price is one 8-byte collateral write at `phys ≈ memstart + 4 GB`.
+
+Caps 32..37 (`CAP_MAC_ADMIN`, `CAP_SYSLOG`, …) live in `cap_effective[1]`,
+which gets the high half of the address (`0xffffffc0`); bits 0..5 of that are
+zero, so those six are not granted. `CAP_MAC_ADMIN` is what `setenforce`
+needs, so SELinux still cannot be turned off this way.
+
+### Offsets re-verified from the binary
+
+| field | offset | evidence |
+| --- | --- | --- |
+| `cred->uid` | 4 | `__arm64_sys_getuid`: `ldr x8,[x8,#0x7f8]; ldr w8,[x8,#4]` |
+| `cred->cap_effective` | 0x38 | `cap_capable`: `asr w8,w2,#5; ldr w8,[x8,#0x38]` |
+| `cred->security` | 0x78 | `selinux_cred_getsecid`: `ldr x8,[x0,#0x78]; ldr w8,[x8,#4]` |
+| `cred->user_ns` | 0x88 | `cap_capable`: `ldr x9,[x0,#0x88]; cmp x9,x1` |
+| `task->cred` | 0x7f8 | `__arm64_sys_getuid` |
+| `task->tasks` | 0x540 | `show_state_filter`: `ldr x21,[init_task,#0x540]; sub x8,x21,#0x540` |
+
+`CRED_CAPS_OFF 40` in the old target header is `cap_inheritable`, not the
+effective set; `CRED_CAP_EFF_OFF 0x38` is added next to it.
+
+### Erase shape, re-derived from `rb_erase_cached`
+
+`rb_erase_cached` at `0xffffff800994b89c`, node in `x0`, `rb_root_cached*` in
+`x1`. With `rb_right == NULL` and `rb_left == T` (`+0x78`):
+
+```
+ldr  x10,[x0]        ; x10 = node->__rb_parent_color = q0
+ands x9, x10, #~3    ; parent = q0 & ~3
+str  x10,[rb_left]   ; W1: *(T) = q0
+b.eq .parent_zero
+ldr  x10,[parent,#0x10]  ; READ of q0+0x10
+cmp  x10,x0
+str  rb_left,[parent,#8] ; W2: *(q0+8) = T   (or *(q0+0x10) on match)
+```
+
+So `q0` must be readable at `+0x10` and writable at `+8`, exactly as the chain
+assumes; `q0 == 0` takes `__rb_change_child` with a NULL parent and performs
+only `*(T) = 0` (the zero write). Both `tree_entry` (`q0..q2`) and
+`pi_tree_entry` (`q3..q5`) are erased with the same shape, so each fire does
+the store twice to the same target.
+
+### The chain: patch our own cred in place, four fires
+
+The fake-cred plan in the `_text+0x4080000` page needed ~9 fires and forced
+writes to `user_ns`/`security`/`user`/`group_info` (each a real pointer whose
+`+8` also gets clobbered). Patching the *real* cred struct instead needs no
+pointer replacement at all — refcounts, LSM blob, `user_ns` and `user` stay
+untouched — and only four fires:
+
+| fire | action |
+| --- | --- |
+| 0 | read `init_task.tasks.prev` -> newest task node; `task = node - 0x540` |
+| 1 | read `task->cred` (`+0x7f8`) |
+| 2 | zero write `cred+4` -> `uid = gid = 0` |
+| 3 | write `CAPS_VALUE_VA` at `cred+0x38` -> `cap_effective = 0xffffffff` |
+
+`GHOSTLOCK_VERIFY=1` inserts a `task->comm` read after fire 0 (five fires) and
+rejects a wrong task instead of patching a stranger's cred.
+
+After the chain the parent runs `setuid(0)` (rebuilds a clean cred from the
+patched one; `cap_emulate_setxuid` keeps the mask because the new euid is 0)
+and `setfsuid(0)` (capability check only, no LSM hook), then prints
+`CapEff:` from `/proc/self/status` and writes `/data/local/tmp/rootproof`.
+
+Fork shares the cred struct, so the child's cred — the one the newest task
+carries — is the parent's cred: `getuid()` in the parent is the proof.
+
+### Reliability
+
+Four fires is exactly the run the previous session executed without a panic:
+`GHOSTLOCK_MIRROR=<page>+slide` with indices 0..3 survived; index 4 faulted.
+With p(single clean fire) ≈ 0.6 the four-fire chain lands ~13 % of boots
+instead of ~1 % for the nine-fire fake cred.
+
+Mirror pages remain the hard constraint: each fire leaves an rbtree in its
+fake lock page, so a fresh page is needed every time and each page must be
+zero at `+0x10`/`+0x18`/`+0x38`. The default base is now
+`_text+0x4080000` (`0xffffff800c100000`), the page a device read confirmed
+zero; the old `_text+0x3d80000` default read back
+`0xffffffff00000000` and is wrong.
+
+### What is still open
+
+1. Verify the four pages `0xffffff800c100000 + 0x1000*idx`, idx 0..3, are
+   zero on the boot in use (a read fire per page, or one read of idx 4 if a
+   contiguous-zero assumption is good enough).
+2. Device-confirm `uid=0` + `CapEff=00000000ffffffff` from the parent, and
+   that `setfsuid(0)` returns 0.
+3. SELinux: the process stays in the `shell` domain, so enforcing mode still
+   denies privileged operations even with `CAP_SYS_ADMIN`. Full root needs a
+   write to the policy/`selinux_state`, which is `__ro_after_init` in the
+   image — i.e. the linear-map alias of the image page (the §6.5 vmemmap
+   route), now reachable with the same `PAGE_OFFSET + phys` arithmetic the
+   capability mask proved out.
