@@ -826,6 +826,12 @@ void *slide_consumer_thread(void *arg __attribute__((unused))) {
       errno = 0;
       pr_info("slide consumer sched_setattr pre tid=%d nice=0 k=%d\n",
               tid, k);
+      if (getenv("GHOSTLOCK_NOFIRE")) {
+        /* Trace-only mode: keep the stamped waiter alive and never walk
+         * it, so a kprobe trace can show what else touches the node. */
+        pr_info("slide NOFIRE park pid=%d tid=%d\n", getpid(), tid);
+        for (;;) sleep(1);
+      }
       long ret;
       int saved_errno;
       if (getenv("GHOSTLOCK_SELF_FIRE")) {

@@ -1205,3 +1205,45 @@ the syscall entry itself. The next experiment on the rooted 4.19 testbed
 is to re-plant the waiter *from inside the walker's context* — e.g. set
 `waiter->tree_entry` through `/dev/mem`-equivalent (no such node here) or Greybus — 
 which this device does not allow from EL0.
+
+## 2026-11-09: testbed reaches the kernel side
+
+Working from the rooted 4.19.191 GSI (`R9PTB11EYLW`), the whole choreography now
+runs there under instrumentation, and the kernel side of the race is visible:
+
+```
+id-3494 [000] 95.771114: sp: rt_mutex_start_proxy_lock lock=0xffffffc09fbd7e10 waiter=0xffffffc04447fcc8
+id-3494 [000] 95.771129: rmw: remove_waiter lock=0xffffffc09fbd7e10 waiter=0xffffffc04447fcc8 node=1
+```
+
+- The requeue's `start_proxy_lock` enqueues our waiter (node `parent_color == 1`,
+  i.e. a black root), `remove_waiter` immediately dequeues it again, and **no
+  further `remove_waiter` / `rt_mutex_cleanup_proxy_lock` call ever touches
+  that waiter** in the following seconds (the waiter's own return path takes
+  `handle_early_requeue_pi_wakeup`'s early exit, so cleanup never runs).
+  So on this kernel nothing dequeues the node *after* the choreography —
+  whatever clears `[waiter]` between the stamp and the walk, if anything,
+  is not `remove_waiter`.
+- `GHOSTLOCK_NOFIRE=1` (new) keeps the stamped waiter parked without walking
+  it, which makes the trace readable without wedging the device; the parked
+  process's kernel stack stays readable through the kprobe `@ADDR` primitive.
+- `__arch_copy_from_user` cannot be probed (`-EINVAL`, uaccess helpers are
+  nokprobe), so the setsockopt copy destination cannot be captured directly.
+  The setsockopt frame *is* visible in the parked waiter's stack
+  (`optname=46`, `optlen=264` appear around the frame), but the 264-byte
+  `greqs` copy is not intact at any offset tried so far, and a lone
+  `0xffffff8009c02090` match is not conclusive because that address is a real
+  `.bss` address the kernel may legitimately reference.
+- On the S20, the last double-fire run's pstore shows the process dying in
+  `schedule+0x74` with `current == NULL` (pid 4755), i.e. the same secondary
+  corruption previously seen after step [9], not a W1 store fault.
+
+Open items, in order:
+1. Find the `gsr -> waiter` offset on the testbed (probe `do_ip_setsockopt`
+   at an address *inside* the function past the copy and read `%sp`, or scan
+   the parked stack for the 128-byte zero prefix of the buffer followed by
+   the full q0..q9 sequence — four consecutive sentinel values, not one).
+2. With the offset known, fire with `q[6]` = a real task and read the scratch
+   page afterwards: that gives a clean pass/fail for "the erase ran" on a
+   kernel we can instrument.
+3. Then compare with the S20 behaviour and chase the clearing writer.
