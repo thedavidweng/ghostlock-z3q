@@ -1151,6 +1151,15 @@ void *slide_consumer_thread(void *arg __attribute__((unused))) {
         pr_info("slide NOFIRE park pid=%d tid=%d\n", getpid(), tid);
         for (;;) sleep(1);
       }
+      if (getenv("GHOSTLOCK_LOGBUF")) {
+        uint64_t *qb0 = (uint64_t *)(slide_stamp_buf + slide_stamp_off);
+        pr_info("slide BUF fire=%d ph=%d q0=%016llx q1=%016llx "
+                "q2=%016llx q3=%016llx q4=%016llx q5=%016llx q7=%016llx\n",
+                f, slide_chain_phase, (unsigned long long)qb0[0],
+                (unsigned long long)qb0[1], (unsigned long long)qb0[2],
+                (unsigned long long)qb0[3], (unsigned long long)qb0[4],
+                (unsigned long long)qb0[5], (unsigned long long)qb0[7]);
+      }
       long ret;
       int saved_errno;
       if (getenv("GHOSTLOCK_SELF_FIRE")) {
@@ -1517,15 +1526,13 @@ static void slide_noop_signal(int sig) { (void)sig; }
  * consumer's tgkill and no unrelated signal (SIGCHLD from the race child)
  * shortens or breaks the park. */
 static void slide_signal_setup(void) {
+  /* Handler only: blocking the whole set made the requeue caller
+   * uninterruptible and it hung before its first log line. */
   struct sigaction sa;
   memset(&sa, 0, sizeof(sa));
   sa.sa_handler = slide_noop_signal;
   sigemptyset(&sa.sa_mask);
   sigaction(SIGUSR1, &sa, NULL);
-  sigset_t all;
-  sigfillset(&all);
-  sigdelset(&all, SIGUSR1);
-  pthread_sigmask(SIG_SETMASK, &all, NULL);
 }
 
 /* Runs the requeue race in the CHILD process; the waiter thread stamps

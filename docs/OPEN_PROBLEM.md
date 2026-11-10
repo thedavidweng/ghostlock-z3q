@@ -1816,3 +1816,29 @@ were fixed already (the write target was armed only after the fire, leaving
 mystery: which field aliases the left child for the write stamp. Needs a
 per-fire dump of the stamped qwords (shared memory, not a log write) to
 resolve.
+
+## Write-fire buffer is correct; the clobber is the IRQ (2026-11-09)
+
+With `GHOSTLOCK_LOGBUF=1` the consumer dumps the buffer it is about to
+hand to the PI walk:
+
+```
+BUF fire=3 ph=3 q0=ffffffc1baee1740 q1=0 q2=ffffff800ae2d998 q7=...263000
+CHAIN exploit task=ffffffc1baee0f40 via real_parent
+BUF fire=4 ph=4 q0=ffffffc1baee1728 q1=ffffff800a6360d0 q2=0 q3=q0 q4=q1 q5=0
+```
+
+The write-phase buffer is exactly the intended one-store shape
+(`P = task+0x7e8`, `rb_right = &init_cred`, `rb_left = 0`), yet the walk
+panicked in `rb_erase_cached+0x188` — the **both-children** branch — with
+a write at `init_cred+0`. `rb_left` must have been non-NULL at walk time
+and equal to `init_cred`, i.e. the kernel stack copy was overwritten
+between the `setsockopt` and the walk by an EL0 IRQ frame whose saved
+registers contained the q1 value. This is the same Q1 clobber as before,
+not a logic error.
+
+Consequence: with p(single clean fire) ≈ 0.6, a 7-fire chain lands a few
+percent of boots; the burst observed is 4-5 consecutive clean fires. The
+next reduction is to drop to five fires: four to locate the task, one
+write of `task->cred = &init_cred` (current_cred uses `cred`, not
+`real_cred`), and let the parent's `getuid()` be the verification.
