@@ -1512,3 +1512,29 @@ New knobs and behaviour added this pass:
   stops).
 - A double fire with fresh mirrors still takes the device down; the
   single-fire path is unaffected (`fire_idx=0` adds 0x1000*0).
+
+### Reliability and the next real blocker (2026-11-09)
+
+Five fresh boots, single validation fire: **3/5 landed**
+(`CHILD CONFIRMED`, boot_id becomes the planted `P`; the two failures
+died inside `sched_setattr`, no readback). So the write primitive is real
+but not yet deterministic; each attempt costs a boot.
+
+Multi-fire in one boot is not yet working: a second fire with a fresh
+mirror page (`slide_fire_idx`) and `GHOSTLOCK_KEEPGOING=1` still takes
+the device down, even with `q[6] = init_task`. The single-fire path is
+unaffected, so the state left by the first walk is what kills the second
+one.
+
+What this means for the chain: the primitive writes **pointers to
+writable kernel memory only** (W1's value is `P`, and W2 then writes the
+target `C` into `P+8`, so `P+8` must be writable). It cannot plant text
+pointers, so a fake `file_operations` table cannot be built with it
+directly. The documented chain needs a userspace-controlled physical
+page whose contents (including text pointers) are supplied by EL0 and
+only its *address* is installed with the primitive — the physmap page
+KernelSnitch was meant to find. §6.2 showed KernelSnitch is dead on this
+device, so the payload page is now the single blocker, exactly the
+roadmap item of §6.5 (vmemmap route). The 16-byte read primitive
+(`boot_id` serving memory at a writable `P`) is available and is the
+natural tool for that route.
