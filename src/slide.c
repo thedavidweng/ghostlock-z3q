@@ -706,8 +706,17 @@ static void slide_stamp_once(void) {
     return;
   }
   slide_stamp_build(atomic_load(&slide_fire_k));
-  setsockopt(slide_stamp_fd, IPPROTO_IP, MCAST_JOIN_SOURCE_GROUP,
-             slide_stamp_buf, STAMP_BUF_SZ);
+  errno = 0;
+  int r = setsockopt(slide_stamp_fd, IPPROTO_IP, MCAST_JOIN_SOURCE_GROUP,
+                     slide_stamp_buf, STAMP_BUF_SZ);
+  static atomic_int logged;
+  if (!atomic_exchange(&logged, 1)) {
+    /* EADDRNOTAVAIL(105) means the kernel did copy_from_user and only then
+     * rejected the AF_UNSPEC family; EINVAL(22) means optlen !=
+     * sizeof(struct group_source_req) and NO copy happened at all. */
+    pr_info("slide stamp setsockopt ret=%d errno=%d (264==sizeof?)\n", r,
+            errno);
+  }
 }
 
 /* spin without syscalls: the last planted copy stays resident on the

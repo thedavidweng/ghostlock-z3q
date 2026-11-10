@@ -1247,3 +1247,36 @@ Open items, in order:
    page afterwards: that gives a clean pass/fail for "the erase ran" on a
    kernel we can instrument.
 3. Then compare with the S20 behaviour and chase the clearing writer.
+
+### 2026-11-09 (continued): the copy destination is the missing link
+
+What the testbed established this pass:
+
+- The stamping thread is the **same** as the futex waiter thread: the
+  `do_ip_setsockopt` probe fires with tid == `waiter_tid` from the exploit
+  log (e.g. `id-5672` / `waiter_tid=5672`).
+- `setsockopt(IPPROTO_IP, MCAST_JOIN_SOURCE_GROUP, buf, 264)` returns
+  `-1/EADDRNOTAVAIL(99)` on **both** devices. That error is the
+  `greqs.gsr_group.ss_family != AF_INET` check *after* the copy, so the
+  `copy_from_user` really executes on the GSI kernel too.
+- Kprobe `%sp` is accepted and gives the frame pointer at
+  `do_ip_setsockopt` entry (`sp=0xffffffc09f5cfd50` for one run). Reading
+  `[sp-0x2000, sp)` and `[sp, sp+0x300)` of that live parked thread and
+  searching for the planted `q0..q3` sentinel run found **nothing** — the
+  264-byte `greqs` copy is not in the frames around that pointer.
+- The choreography itself is clean: `rt_mutex_start_proxy_lock` enqueues
+  the waiter (`parent_color == 1`), `remove_waiter` dequeues it, and no
+  later `remove_waiter`/`rt_mutex_cleanup_proxy_lock` touches it.
+
+Consequence: to place the overlay on the testbed we must first locate
+`greqs`. The next step is to read the `do_ip_setsockopt` prologue and its
+`__arch_copy_from_user` call site straight out of kernel text with the
+`@ADDR` reader (the function is only ~0x1134 bytes) and disassemble it
+offline; that gives the exact frame offset instead of a search.
+
+Tooling added: `tools/tb_two.sh` (rmw + do_ip_setsockopt in one session,
+no probe clobbering), `tools/tb_sp.sh` (`%sp` capture), plus the
+`GHOSTLOCK_NOFIRE` parked-waiter mode and the setsockopt-return log.
+Note for future flows: pass payload addresses to the device as **hex**
+strings; decimal values made `strtoull(...,16)` overflow to
+`0xffffffffffffffff` and silently planted garbage in one measurement.
