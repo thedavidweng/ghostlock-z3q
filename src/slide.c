@@ -826,7 +826,19 @@ void *slide_consumer_thread(void *arg __attribute__((unused))) {
        * observed hold (it sets the flag after its last setsockopt
        * returned), then fire immediately. */
       if (!getenv("GHOSTLOCK_NOFREEZE")) {
-        for (int w = 0; w < 4000000 && !atomic_load(&slide_stamp_halted); w++) {
+        /* Wait for the stamper without a short timeout: firing while the
+         * stamper is still inside setsockopt leaves a half-written frame
+         * and makes the walk read kernel residue. `halted` is only set
+         * after the last setsockopt returned, so seeing it is the actual
+         * precondition for a consistent plant. */
+        long long w = 0;
+        for (;;) {
+          if (atomic_load(&slide_stamp_halted))
+            break;
+          if (++w > 1000000000LL) {
+            pr_warning("slide halt wait timeout\n");
+            break;
+          }
           __asm__ volatile("yield" ::: "memory");
         }
       }

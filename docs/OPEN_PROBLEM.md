@@ -1404,3 +1404,31 @@ to reason from single runs. A fire must be *classified* before its oops is
 interpreted — `planted_used` (x21 == q7), `walk_ran` (any fault in
 `rt_mutex_adjust_prio_chain`) and `dangle` (step [9] wake of q6) are three
 separate facts and the current harness conflates them.
+
+### 2026-11-09: unconditional halt wait does not change the landing rate
+
+The consumer now waits for `slide_stamp_halted` with no short timeout (the
+flag is only set after the stamper's last `setsockopt` returned, so it is
+the real precondition for a consistent plant). Re-ran the page-crossing
+probe over five boots: still `planted_used=no` in 5/5.
+
+| run | slide | first oops | x21 | x25 |
+| --- | --- | --- | --- | --- |
+| r1 | 0xe8000 | `0x48` schedule | `ffffffff` | `ffffffc13bc9eb2c` |
+| r2 | 0xc0000 | `0x5` trylock | 5 | `ffffff801888bce0` |
+| r3 | 0x18000 | `0x48` | `ffffffff` | `ffffffc19e73bd6c` |
+| r4 | 0x108000 | `0x5` trylock | 5 | `ffffff8018e73ce0` |
+| r5 | 0x60000 | `0x48` | `ffffffff` | `ffffffc18586ccac` |
+
+In the two `x21 == 5` runs `x25` is a vmalloc stack address with the same
+low bits (`…ce0`, i.e. `SP0-0x320`) as in the stamped (`0xdead0000`)
+runs, so the walked object is the same `rt_waiter` at the same frame
+offset — the difference is only its contents: `lock` holds 5 instead of
+the planted q[7]. Nothing in the overlay can write 5 there, and the
+stamper is provably halted before the fire, so the miss is not the
+freeze window; the copy simply did not land in that frame for that run.
+
+Also re-checked the shipped `remove_waiter` (0xffffff8008147db4): it does
+`mrs x20, SP_EL0` and `str xzr, [x20, #0x8f8]`, i.e. it clears
+**current's** `pi_blocked_on`, not the waiter task's — the dangle model
+used by the port is correct on this binary.
