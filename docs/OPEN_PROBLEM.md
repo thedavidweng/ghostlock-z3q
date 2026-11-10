@@ -1877,3 +1877,20 @@ Consequences for the endgame:
 Verified-good state this run: the five-fire chain reaches the exploit task
 on every boot that survives the stamp clobber (4/4 phases land; the 5th
 fire is the write).
+
+## Regression to bisect: child exits before the chain (2026-11-09)
+
+After the cred-write work the child now frequently exits with status 255
+right after its context line: no `waiter lock`/`requeue` log follows, and
+the parent reports `child status=65280`. Nine consecutive boots with a
+spurious `slide=0` oracle reading showed the same shape. The chain itself
+is unchanged and still reaches the exploit task whenever the child gets
+past setup (four clean fires, reproduced repeatedly).
+
+Recent per-fire changes that must be bisected against this:
+`WAITER_CORE=6` pinning, the SIGUSR1 handler install, the removed
+SIGUSR1 wake, and the cred-write phases (which only run after step 3).
+
+Known-good datapoints this session: `BUF fire=3 ph=3` read buffer and
+`BUF fire=4 ph=4` write buffer both correct; the panic is always the
+read-only `init_cred` store.

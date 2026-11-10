@@ -1255,12 +1255,11 @@ void *slide_consumer_thread(void *arg __attribute__((unused))) {
       if (stext && !getenv("GHOSTLOCK_KEEPGOING") && !slide_chain_active) {
         break;
       }
-      /* release the parked waiter: clear hold first so it resumes the
-       * stamp loop instead of halting again, then wake its pause() */
+      /* release the parked waiter: clear hold so the spin/pause loop
+       * resumes stamping. No signal is sent: a SIGUSR1 wake perturbs the
+       * waiter's user SP around the note-off and was the only per-fire
+       * difference that could shift the stamp geometry by 8 bytes. */
       atomic_store(&slide_stamp_hold, 0);
-      if (tid > 0) {
-        (void)syscall(SYS_tgkill, getpid(), tid, SIGUSR1);
-      }
       usleep(20000);
     chain_next_fire:;
     }
