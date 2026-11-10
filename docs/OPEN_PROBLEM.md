@@ -1484,3 +1484,31 @@ Q1 (erase) and the write primitive are now solved on hardware. The next
 stages are the ones the port was built for: point W1 at
 `random_table[8].data` to turn `boot_id` into the read primitive (Q2),
 then the documented configfs-fops read window and `commit_creds(&init_cred)`.
+
+## Post-fix status (2026-11-09)
+
+Re-verified after the IRQ-window fix:
+
+- Single fire, validation payload: write lands (2/2 valid boots;
+  the one failure was a `slide=0` measurement taken while the device was
+  still rebooting — the slide must be sanity-checked before firing).
+- Full flow with a verified slide: the read-primitive fire lands
+  (`boot_id = 00000000-0000-0000-98d9-e40a80ffffff`), the parent gets
+  `READBACK CHANGED`, derives `base=ffffff8008200000 slide=0x180000`
+  (matching perf) and **continues into the main route** — the device
+  survives a successful fire, which it never did while stamps were being
+  lost.
+- The main route then enters KernelSnitch (`futex_init hashsize=0x800`,
+  `target …`), which §6.2 already established is dead on this device. That
+  is now the active blocker, not the slide or the write.
+
+New knobs and behaviour added this pass:
+- `slide_fire_idx`: each fire uses a **fresh mirror page**
+  (`SLIDE_MIRROR_LOCK_IMAGE + slide + 0x1000*idx`) so a second walk in the
+  same boot does not inherit the first walk's rbtree.
+- `GHOSTLOCK_P2` / `GHOSTLOCK_C2`: per-fire (idx 1) P/C overrides so a
+  second write is independently observable.
+- `GHOSTLOCK_KEEPGOING=1`: continue after a successful fire (default still
+  stops).
+- A double fire with fresh mirrors still takes the device down; the
+  single-fire path is unaffected (`fire_idx=0` adds 0x1000*0).
