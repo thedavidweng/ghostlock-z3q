@@ -1581,3 +1581,18 @@ Also: `GHOSTLOCK_P2`/`GHOSTLOCK_C2` give the second fire its own P/C, and
   at `P` and clobbers `P+8` with `C`), the remaining work is to walk
   `init_task -> tasks -> our task -> mm -> page tables` to find the
   physical page behind a userspace-controlled pointer, then install it.
+
+### Read chain scaffolding (2026-11-09)
+
+`GHOSTLOCK_READLIST=a,b,c` fires once per address and reads each through
+the boot_id gadget (`C = random_table[8].data`, `P = a_i`); the child's
+per-fire `post-fire boot_id=…` line is the 8-byte value at `P` (the next
+8 bytes are `C`). Struct offsets for the walk are in
+`~/Development/s20u-ghostlock/pahole-dump` (shipped-kernel layout):
+`task_struct.tasks=+0x500`, `.mm=+0x550`, `.pid=+0x600`,
+`.cred=+0x7b8`, `.comm=+0x7c0`; `mm_struct.pgd=+0x58`; `cred.uid=+4`.
+
+First read-chain run was invalidated by a `slide=0` measurement taken
+while the device was still coming up (perf returned the link address
+itself). The harness must sanity-check the slide before firing; a slide
+of 0 is legal but must be cross-checked (e.g. pstore `Kernel Offset`).

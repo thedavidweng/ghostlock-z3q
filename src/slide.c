@@ -648,6 +648,26 @@ static void slide_stamp_build(int k) {
       q[0] = (uint64_t)strtoull(qe, NULL, 16);
       q[3] = q[0];
     }
+    {
+      /* GHOSTLOCK_READLIST=a,b,c : fire i reads the address a_i through
+       * the boot_id gadget (C stays random_table[8].data). */
+      const char *rl = getenv("GHOSTLOCK_READLIST");
+      if (rl) {
+        int i = atomic_load(&slide_fire_idx);
+        char lb[1024];
+        snprintf(lb, sizeof(lb), "%s", rl);
+        char *tok = strtok(lb, ",");
+        for (int k = 0; tok && k < i; k++)
+          tok = strtok(NULL, ",");
+        if (tok) {
+          uint64_t a = (uint64_t)strtoull(tok, NULL, 16);
+          q[0] = a;
+          q[3] = a;
+          q[2] = SLIDE_RANDOM_BOOT_ID_DATA_IMAGE + slide_slide;
+          q[5] = q[2];
+        }
+      }
+    }
     if (atomic_load(&slide_fire_idx) == 1) {
       /* second fire of a double: different P/C so the second write is
        * observable independently of the first. */
@@ -813,6 +833,15 @@ void *slide_consumer_thread(void *arg __attribute__((unused))) {
     int bootid_fd = open("/proc/sys/kernel/random/boot_id",
                          O_RDONLY | O_CLOEXEC);
     int fires = getenv("GHOSTLOCK_DOUBLE") ? 2 : 1;
+    {
+      const char *rl = getenv("GHOSTLOCK_READLIST");
+      if (rl) {
+        int n = 1;
+        for (const char *p = rl; *p; p++)
+          if (*p == ',') n++;
+        fires = n;
+      }
+    }
     for (int f = 0; f < fires; f++) {
       if (!atomic_load(&slide_consume_go)) {
         break;
