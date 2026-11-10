@@ -1338,3 +1338,38 @@ Point 2 remains the single unexplained fact. Note (3): the walk leaves the
 waiter linked in the fake lock's tree and leaves the task's
 `pi_blocked_on` dangling, which is presumably what makes the later
 scheduler crash inevitable.
+
+### Hypothesis for the next session: the walk may not always target the
+### stamped waiter
+
+Two S20 observations that must be reconciled:
+
+- With `q[6] = 0xdead0000`, step [9] faults at `0xdead08c8`, i.e. the walk
+  used the **unowned mirror** as `lock` — which requires `waiter->lock`
+  to be the planted q[7].
+- With `q[1] = 0xdead0000` (POISON_R), one run reached
+  `rb_erase_cached+0x20`, i.e. `RB_EMPTY_NODE` was **false**, and the
+  node's `rb_right` was a stack-canary-looking value instead of the
+  planted 0 — so in that run the erased node was a *real* tree node, not
+  the stamped waiter.
+
+That combination suggests the walked `task->pi_blocked_on` is not always
+the stamped stack waiter: some runs walk a *different* dangling pi node
+(e.g. a real waiter left in a live rt_mutex tree by the owner/requeue
+threads). The stamped waiter is only hit when every step lines up, and
+when it is hit the node reads as `RB_EMPTY` — the two cases are different
+runs of the same binary.
+
+Next probes to distinguish them:
+1. Run with `q[6] = 0xdead0000` and `q[0] = 0xdead0001` and `q[2] = same`
+   so that both "erase on our node" and "wake q6" are distinct fault
+   addresses (`0xdead0010` vs `0xdead08c8`) in the same configuration.
+2. Log the *task pointer* the walk operates on: on the S20 that needs a
+   readable channel; the only one available is the oops register dump
+   (`x19` = task at the fault), so force a fault in
+   `rt_mutex_adjust_prio_chain` itself via `q[7]` = a page whose first
+   word is 0 but whose `+0x20` is unmapped (a page-crossing fake lock),
+   which faults at step [6] and dumps `x19`/`x21`/`x25` together.
+3. Compare `x19` with the waiter task's tid from the log — if it is not
+   the waiter thread, the choreography is racing in a way the port has
+   not accounted for.
