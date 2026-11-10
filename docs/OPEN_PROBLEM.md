@@ -1757,3 +1757,34 @@ be writable, mapped, and zero at `+0x10` (waiters root) and `+0x38`
 (owner). .bss qualifies as writable, but the compiled-in mirror page is
 not zero; a page must be verified with a single safe read on the test
 boot before it is used for a fire.
+
+## Verified-zero lock page: the chain reaches our task (2026-11-09)
+
+A single safe read at `_text+0x4080000` (+slide) showed
+
+```
+post-fire boot_id=00000000-0000-0000-9859-de0a80ffffff
+```
+
+qword0 = 0 (page is zero) and qword1 = exactly the W2 plant `C`, which
+both verifies the page and confirms the gadget's second store. Using that
+page as `GHOSTLOCK_MIRROR` (indexed by fire counter) the chain ran four
+consecutive fires without a panic:
+
+```
+CHAIN step=0 val=ffffffc13bce3300 task=ffffffc13bce2dc0
+CHAIN step=1 val=646c696863786c67                      ("glxchild")
+CHAIN step=2 val=ffffffc26a951e80                      (real_parent)
+CHAIN step=3 val=0071337a39786c67                      ("glx9z3q")
+CHAIN exploit task=ffffffc26a951e80 via real_parent
+```
+
+The fifth fire (next mirror page, idx 4) then faulted with a wild address.
+Using one fixed page instead (`GHOSTLOCK_MIRROR_FIXED=1`) dies at the
+*second* fire with `Oops - BUG: 0`, because the previous fire's enqueue
+left a tree in the lock page. So: fresh page per fire is required, and
+each page must be verified zero.
+
+Remaining work: verify the .bss pages used for idx 1..N (or find a
+contiguous zero region), and make the ~5th+ fire reliable enough to
+finish mm -> pgd -> page tables -> payload physmap VA.

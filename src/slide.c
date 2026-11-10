@@ -738,7 +738,10 @@ static void slide_stamp_build(int k) {
     const char *mv = getenv("GHOSTLOCK_MIRROR");
     if (mv) {
       uint64_t base = (uint64_t)strtoull(mv, NULL, 16);
-      mirror = base + 0x1000ULL * (uint64_t)(atomic_load(&slide_fire_idx) & 511);
+      uint64_t idx = getenv("GHOSTLOCK_MIRROR_FIXED")
+                         ? 0
+                         : (uint64_t)(atomic_load(&slide_fire_idx) & 511);
+      mirror = base + 0x1000ULL * idx;
     }
   }
   /* The fake lock page becomes a live rbtree during the walk (step [7]
