@@ -1686,3 +1686,19 @@ setsockopt frame was overwritten before the PI walk leaves stack residue
 in the waiter's tree pointers and the rb walk chases it. The remaining
 work is the timing problem in Q1 (halt handshake vs. EL0 IRQ window),
 not address derivation.
+
+## SELF_FIRE is unsound (2026-11-09)
+
+`GHOSTLOCK_SELF_FIRE` makes the waiter fire `sched_setattr` on itself
+inside `slide_stamp_halt`, right after the last `setsockopt` returned.
+That does not remove the IRQ window; it creates a worse one: the firing
+syscall's own kernel frames start at the same stack top and grow down
+through the just-stamped region (`[SP0-0x230, SP0-0x128)`), so the PI
+walk reads its own frames. On device the first such fire panicked with
+`NULL pointer dereference at virtual address 0x1`.
+
+Conclusion: the fire must run on a *different* thread than the stamp, so
+the waiter's stamped region is untouched while the consumer's
+`sched_setattr` walks it. The remaining Q1 problem is the cross-CPU gap
+between the waiter's last `setsockopt` return and the consumer's walk
+(~40% of fires land on an EL0 IRQ frame instead).

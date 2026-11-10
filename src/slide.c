@@ -964,7 +964,8 @@ static void slide_stamp_halt(void) {
    * all for an IRQ to clobber the planted fields. */
   if (getenv("GHOSTLOCK_SELF_FIRE") && !atomic_exchange(&slide_self_fired, 1)) {
     errno = 0;
-    long r = sched_setattr_tid((int)syscall(SYS_gettid), 5);
+    long r = sched_setattr_tid((int)syscall(SYS_gettid),
+                               5 + (atomic_load(&slide_fire_idx) & 1));
     atomic_store(&slide_consume_last_sched_ret, (int)r);
     atomic_store(&slide_consume_last_sched_errno, errno);
   }
@@ -1055,6 +1056,7 @@ void *slide_consumer_thread(void *arg __attribute__((unused))) {
         break;
       }
       atomic_store(&slide_fire_idx, f);
+      atomic_store(&slide_self_fired, 0);
       if (f > 0) {
         /* Release the freeze so the stamper re-plants the waiter fields,
          * then freeze again and fire. If the kernel cleared
