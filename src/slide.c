@@ -1276,7 +1276,8 @@ void *slide_consumer_thread(void *arg __attribute__((unused))) {
 
 void *slide_waiter_thread(void *arg __attribute__((unused))) {
   int tid = (int)SYSCHK(syscall(SYS_gettid));
-  pin_to_core(WAITER_CORE);
+  if (getenv("GHOSTLOCK_WAITER_PIN"))
+    pin_to_core(WAITER_CORE);
   atomic_store(&slide_waiter_tid, tid);
 
   if (futex_op(&slide_f_pi_chain, FUTEX_LOCK_PI, 0, NULL, NULL, 0) != 0) {
