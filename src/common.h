@@ -408,6 +408,7 @@ int hex_value(char c);
 uint64_t slide_read_stext(void);
 void slide_child_leak_stext(void);
 int slide_leak_kernel_base(void);
+uint64_t slide_self_cap_eff(void);
 
 ssize_t configfs_write_once(
     int fd, uintptr_t target, const void *data, size_t len);
