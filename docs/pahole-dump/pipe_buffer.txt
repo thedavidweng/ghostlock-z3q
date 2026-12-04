@@ -1,0 +1,18 @@
+libbpf: failed to find '.BTF' ELF section in fs/pipe.o
+pahole: fs/pipe.o: Invalid argument
+struct pipe_buffer {
+	struct page *              page;                 /*     0     8 */
+	unsigned int               offset;               /*     8     4 */
+	unsigned int               len;                  /*    12     4 */
+	const struct pipe_buf_operations  * ops;         /*    16     8 */
+	unsigned int               flags;                /*    24     4 */
+
+	/* XXX 4 bytes hole, try to pack */
+
+	long unsigned int          private;              /*    32     8 */
+
+	/* size: 40, cachelines: 1, members: 6 */
+	/* sum members: 36, holes: 1, sum holes: 4 */
+	/* last cacheline: 40 bytes */
+};
+

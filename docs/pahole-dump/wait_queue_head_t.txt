@@ -1,0 +1,4 @@
+libbpf: failed to find '.BTF' ELF section in kernel/locking/rtmutex.o
+pahole: kernel/locking/rtmutex.o: Invalid argument
+typedef struct wait_queue_head wait_queue_head_t;
+

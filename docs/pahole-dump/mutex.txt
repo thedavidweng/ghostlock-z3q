@@ -1,0 +1,17 @@
+libbpf: failed to find '.BTF' ELF section in kernel/locking/rtmutex.o
+pahole: kernel/locking/rtmutex.o: Invalid argument
+struct mutex {
+	atomic_long_t              owner;                /*     0     8 */
+	spinlock_t                 wait_lock;            /*     8    16 */
+	struct optimistic_spin_queue osq;                /*    24     4 */
+
+	/* XXX 4 bytes hole, try to pack */
+
+	struct list_head           wait_list;            /*    32    16 */
+	struct task_struct *       ftt_dep_task;         /*    48     8 */
+	long unsigned int          time;                 /*    56     8 */
+
+	/* size: 64, cachelines: 1, members: 6 */
+	/* sum members: 60, holes: 1, sum holes: 4 */
+};
+

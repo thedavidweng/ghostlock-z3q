@@ -1,0 +1,14 @@
+libbpf: failed to find '.BTF' ELF section in kernel/seccomp.o
+pahole: kernel/seccomp.o: Invalid argument
+struct seccomp {
+	int                        mode;                 /*     0     4 */
+
+	/* XXX 4 bytes hole, try to pack */
+
+	struct seccomp_filter *    filter;               /*     8     8 */
+
+	/* size: 16, cachelines: 1, members: 2 */
+	/* sum members: 12, holes: 1, sum holes: 4 */
+	/* last cacheline: 16 bytes */
+};
+

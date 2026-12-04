@@ -1,0 +1,42 @@
+libbpf: failed to find '.BTF' ELF section in fs/pipe.o
+pahole: fs/pipe.o: Invalid argument
+struct file_operations {
+	struct module *            owner;                /*     0     8 */
+	loff_t                     (*llseek)(struct file *, loff_t, int); /*     8     8 */
+	ssize_t                    (*read)(struct file *, char *, size_t, loff_t *); /*    16     8 */
+	ssize_t                    (*write)(struct file *, const char  *, size_t, loff_t *); /*    24     8 */
+	ssize_t                    (*read_iter)(struct kiocb *, struct iov_iter *); /*    32     8 */
+	ssize_t                    (*write_iter)(struct kiocb *, struct iov_iter *); /*    40     8 */
+	int                        (*iterate)(struct file *, struct dir_context *); /*    48     8 */
+	int                        (*iterate_shared)(struct file *, struct dir_context *); /*    56     8 */
+	/* --- cacheline 1 boundary (64 bytes) --- */
+	__poll_t                   (*poll)(struct file *, struct poll_table_struct *); /*    64     8 */
+	long int                   (*unlocked_ioctl)(struct file *, unsigned int, long unsigned int); /*    72     8 */
+	long int                   (*compat_ioctl)(struct file *, unsigned int, long unsigned int); /*    80     8 */
+	int                        (*mmap)(struct file *, struct vm_area_struct *); /*    88     8 */
+	long unsigned int          mmap_supported_flags; /*    96     8 */
+	int                        (*open)(struct inode *, struct file *); /*   104     8 */
+	int                        (*flush)(struct file *, fl_owner_t); /*   112     8 */
+	int                        (*release)(struct inode *, struct file *); /*   120     8 */
+	/* --- cacheline 2 boundary (128 bytes) --- */
+	int                        (*fsync)(struct file *, loff_t, loff_t, int); /*   128     8 */
+	int                        (*fasync)(int, struct file *, int); /*   136     8 */
+	int                        (*lock)(struct file *, int, struct file_lock *); /*   144     8 */
+	ssize_t                    (*sendpage)(struct file *, struct page *, int, size_t, loff_t *, int); /*   152     8 */
+	long unsigned int          (*get_unmapped_area)(struct file *, long unsigned int, long unsigned int, long unsigned int, long unsigned int); /*   160     8 */
+	int                        (*check_flags)(int);  /*   168     8 */
+	int                        (*flock)(struct file *, int, struct file_lock *); /*   176     8 */
+	ssize_t                    (*splice_write)(struct pipe_inode_info *, struct file *, loff_t *, size_t, unsigned int); /*   184     8 */
+	/* --- cacheline 3 boundary (192 bytes) --- */
+	ssize_t                    (*splice_read)(struct file *, loff_t *, struct pipe_inode_info *, size_t, unsigned int); /*   192     8 */
+	int                        (*setlease)(struct file *, long int, struct file_lock * *, void * *); /*   200     8 */
+	long int                   (*fallocate)(struct file *, int, loff_t, loff_t); /*   208     8 */
+	void                       (*show_fdinfo)(struct seq_file *, struct file *); /*   216     8 */
+	ssize_t                    (*copy_file_range)(struct file *, loff_t, struct file *, loff_t, size_t, unsigned int); /*   224     8 */
+	int                        (*clone_file_range)(struct file *, loff_t, struct file *, loff_t, u64); /*   232     8 */
+	int                        (*dedupe_file_range)(struct file *, loff_t, struct file *, loff_t, u64); /*   240     8 */
+	int                        (*fadvise)(struct file *, loff_t, loff_t, int); /*   248     8 */
+
+	/* size: 256, cachelines: 4, members: 32 */
+};
+

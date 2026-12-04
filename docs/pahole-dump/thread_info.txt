@@ -1,0 +1,14 @@
+libbpf: failed to find '.BTF' ELF section in kernel/sched/core.o
+pahole: kernel/sched/core.o: Invalid argument
+struct thread_info {
+	long unsigned int          flags;                /*     0     8 */
+	long unsigned int          padding[7];           /*     8    56 */
+	/* --- cacheline 1 boundary (64 bytes) --- */
+	mm_segment_t               addr_limit;           /*    64     8 */
+	int                        preempt_count;        /*    72     4 */
+
+	/* size: 80, cachelines: 2, members: 4 */
+	/* padding: 4 */
+	/* last cacheline: 16 bytes */
+};
+

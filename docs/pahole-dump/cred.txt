@@ -1,0 +1,48 @@
+libbpf: failed to find '.BTF' ELF section in kernel/cred.o
+pahole: kernel/cred.o: Invalid argument
+struct cred {
+	atomic_t                   usage;                /*     0     4 */
+	kuid_t                     uid;                  /*     4     4 */
+	kgid_t                     gid;                  /*     8     4 */
+	kuid_t                     suid;                 /*    12     4 */
+	kgid_t                     sgid;                 /*    16     4 */
+	kuid_t                     euid;                 /*    20     4 */
+	kgid_t                     egid;                 /*    24     4 */
+	kuid_t                     fsuid;                /*    28     4 */
+	kgid_t                     fsgid;                /*    32     4 */
+	unsigned int               securebits;           /*    36     4 */
+	kernel_cap_t               cap_inheritable;      /*    40     8 */
+	kernel_cap_t               cap_permitted;        /*    48     8 */
+	kernel_cap_t               cap_effective;        /*    56     8 */
+	/* --- cacheline 1 boundary (64 bytes) --- */
+	kernel_cap_t               cap_bset;             /*    64     8 */
+	kernel_cap_t               cap_ambient;          /*    72     8 */
+	unsigned char              jit_keyring;          /*    80     1 */
+
+	/* XXX 7 bytes hole, try to pack */
+
+	struct key *               session_keyring;      /*    88     8 */
+	struct key *               process_keyring;      /*    96     8 */
+	struct key *               thread_keyring;       /*   104     8 */
+	struct key *               request_key_auth;     /*   112     8 */
+	void *                     security;             /*   120     8 */
+	/* --- cacheline 2 boundary (128 bytes) --- */
+	struct user_struct *       user;                 /*   128     8 */
+	struct user_namespace *    user_ns;              /*   136     8 */
+	struct group_info *        group_info;           /*   144     8 */
+	union {
+		int                non_rcu;              /*   152     4 */
+		struct callback_head rcu __attribute__((__aligned__(8))); /*   152    16 */
+	} __attribute__((__aligned__(8)));               /*   152    16 */
+	atomic_t *                 use_cnt;              /*   168     8 */
+	struct task_struct *       bp_task;              /*   176     8 */
+	void *                     bp_pgd;               /*   184     8 */
+	/* --- cacheline 3 boundary (192 bytes) --- */
+	long long unsigned int     type;                 /*   192     8 */
+
+	/* size: 200, cachelines: 4, members: 29 */
+	/* sum members: 193, holes: 1, sum holes: 7 */
+	/* forced alignments: 1 */
+	/* last cacheline: 8 bytes */
+} __attribute__((__aligned__(8)));
+

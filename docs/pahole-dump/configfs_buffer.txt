@@ -1,0 +1,35 @@
+libbpf: failed to find '.BTF' ELF section in fs/configfs/file.o
+pahole: fs/configfs/file.o: Invalid argument
+struct configfs_buffer {
+	size_t                     count;                /*     0     8 */
+	loff_t                     pos;                  /*     8     8 */
+	char *                     page;                 /*    16     8 */
+	struct configfs_item_operations * ops;           /*    24     8 */
+	struct mutex               mutex;                /*    32    64 */
+
+	/* XXX last struct has 1 hole */
+
+	/* --- cacheline 1 boundary (64 bytes) was 32 bytes ago --- */
+	int                        needs_read_fill;      /*    96     4 */
+	bool                       read_in_progress;     /*   100     1 */
+	bool                       write_in_progress;    /*   101     1 */
+
+	/* XXX 2 bytes hole, try to pack */
+
+	char *                     bin_buffer;           /*   104     8 */
+	int                        bin_buffer_size;      /*   112     4 */
+	int                        cb_max_size;          /*   116     4 */
+	struct config_item *       item;                 /*   120     8 */
+	/* --- cacheline 2 boundary (128 bytes) --- */
+	struct module *            owner;                /*   128     8 */
+	union {
+		struct configfs_attribute * attr;        /*   136     8 */
+		struct configfs_bin_attribute * bin_attr; /*   136     8 */
+	};                                               /*   136     8 */
+
+	/* size: 144, cachelines: 3, members: 14 */
+	/* sum members: 142, holes: 1, sum holes: 2 */
+	/* member types with holes: 1, total: 1 */
+	/* last cacheline: 16 bytes */
+};
+

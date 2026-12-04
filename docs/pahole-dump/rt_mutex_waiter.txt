@@ -1,0 +1,20 @@
+libbpf: failed to find '.BTF' ELF section in kernel/locking/rtmutex.o
+pahole: kernel/locking/rtmutex.o: Invalid argument
+struct rt_mutex_waiter {
+	struct rb_node             tree_entry __attribute__((__aligned__(8))); /*     0    24 */
+	struct rb_node             pi_tree_entry __attribute__((__aligned__(8))); /*    24    24 */
+	struct task_struct *       task;                 /*    48     8 */
+	struct rt_mutex *          lock;                 /*    56     8 */
+	/* --- cacheline 1 boundary (64 bytes) --- */
+	int                        prio;                 /*    64     4 */
+
+	/* XXX 4 bytes hole, try to pack */
+
+	u64                        deadline;             /*    72     8 */
+
+	/* size: 80, cachelines: 2, members: 6 */
+	/* sum members: 76, holes: 1, sum holes: 4 */
+	/* forced alignments: 2 */
+	/* last cacheline: 16 bytes */
+} __attribute__((__aligned__(8)));
+
