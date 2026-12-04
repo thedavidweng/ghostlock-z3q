@@ -132,6 +132,9 @@
   (P0_PAGE_OFFSET | ((image_addr) - KIMAGE_TEXT_BASE + P0_KERNEL_PHYS_DELTA))
 
 #define CONSUMER_CORE (CORE + 1)
+/* stamp/fire waiter runs on a quiet big core: core 0 takes the bulk of
+ * IRQs, so an EL0 IRQ clobbered the plant there in ~40% of fires */
+#define WAITER_CORE 6
 #define CONSUMER_MAX_CALLS 1
 #define PSELECT_ROUTE_NFDS 320
 #define PSELECT_CONSUMER_NICE 19
@@ -405,6 +408,7 @@ int hex_value(char c);
 uint64_t slide_read_stext(void);
 void slide_child_leak_stext(void);
 int slide_leak_kernel_base(void);
+uint64_t slide_self_cap_eff(void);
 
 ssize_t configfs_write_once(
     int fd, uintptr_t target, const void *data, size_t len);
