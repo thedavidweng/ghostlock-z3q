@@ -27,7 +27,8 @@ for the full chain of evidence.
 | KASLR gadget values via `.rela.dyn` | done (loggers `+0xd8` layout matches oplus) |
 | struct offsets via pahole (z3q source + device `.config`) | see target.h confidence tags |
 | GhostLock trigger + collision finder (on-device) | works — requeue race fires, 13-23 colliders per run |
-| slide stage (boot_id rb-gadget) | **blocked** — per-boot randomized linear map (see below) |
+| slide stage (boot_id rb-gadget) | **works on device** — arb write + 8-byte read confirmed |
+| cred chain (uid 0 + caps via the gadget) | implemented, 4 fires — device-unverified |
 | hardening map (JOPP / RKP / KDP) | done, all bypass-compatible — see docs/PORTING.md §6 |
 | KernelSnitch mm leak | **dead on this device** — strongest-ever negative result, §6.2 |
 | per-attempt failure mode | kernel panic → auto-reboot (CONFIG_PANIC_ON_OOPS=y), retry |
@@ -45,11 +46,23 @@ PORTING.md §7):
   (disasm-derived); the replacement **setsockopt-MCAST stamp** covers the entire
   dangling waiter.
 
-**Current blocker**: the erase-trigger timing — the write primitive, gadget
-targets, geometry and readback are all in place; the remaining question is which
-kernel path erases the dangling waiter and whether its consumer set fits the
-planted fields. The precise open problem, full geometry tables and reproduction
-package: **[docs/OPEN_PROBLEM.md](docs/OPEN_PROBLEM.md)**.
+**Update 2026-11-09** — the erase question is closed and the primitive fires on
+hardware. Remaining work is reliability plus SELinux (details and evidence in
+[docs/OPEN_PROBLEM.md](docs/OPEN_PROBLEM.md)):
+
+- The dangling `rt_waiter` is erased by the `sched_setattr` PI walk, and the
+  erase store shape (`*(L) = q0`, `*(q0+8) = L`) is re-derived from
+  `rb_erase_cached` in the shipped binary.
+- Arbitrary write and 8-byte read are device-confirmed (boot_id gadget);
+  single-fire success is ~60 %, each attempt costs a boot.
+- A capability mask can be written after all: the stored value is an address,
+  so `PAGE_OFFSET + 0xffffffff` yields `cap_effective = 0xffffffff`.
+- The root chain now patches our own cred in place: two reads
+  (`tasks.prev`, `cred`) and two writes (`uid`, `cap_effective`) — four fires.
+
+**Current blocker**: per-fire stamp reliability, and the fact that uid 0 +
+`CAP_SYS_ADMIN` still runs in the SELinux `shell` domain, which needs the
+image's read-only alias via the fixed linear map.
 
 ## Why this repo exists
 
